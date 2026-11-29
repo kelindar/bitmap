@@ -3,37 +3,51 @@
 
 #include <stdint.h>
 
-void _and_avx512(uint64_t* a, uint64_t* b, uint64_t n) {
+// gocc: _and(a, b []uint64)
+// gocc-omit-cap: a, b
+void _and(uint64_t* a, uint64_t a_len, uint64_t* b, uint64_t b_len) {
+    uint64_t n = a_len < b_len ? a_len : b_len;
     #pragma clang loop vectorize(enable)
     for (uint64_t i = 0; i < n; ++i) {
         a[i] &= b[i];
     }
 }
 
-void _andn_avx512(uint64_t* a, uint64_t* b, uint64_t n) {
+// gocc: _andn(a, b []uint64)
+// gocc-omit-cap: a, b
+void _andn(uint64_t* a, uint64_t a_len, uint64_t* b, uint64_t b_len) {
+    uint64_t n = a_len < b_len ? a_len : b_len;
     #pragma clang loop vectorize(enable) interleave(enable)
     for (uint64_t i = 0; i < n; ++i) {
         a[i] &= ~b[i];
     }
 }
 
-void _or_avx512(uint64_t* a, uint64_t* b, uint64_t n) {
+// gocc: _or(a, b []uint64)
+// gocc-omit-cap: a, b
+void _or(uint64_t* a, uint64_t a_len, uint64_t* b, uint64_t b_len) {
+    uint64_t n = a_len < b_len ? a_len : b_len;
     #pragma clang loop vectorize(enable) interleave(enable)
     for (uint64_t i = 0; i < n; ++i) {
         a[i] |= b[i];
     }
 }
 
-void _xor_avx512(uint64_t* a, uint64_t* b, uint64_t n) {
+// gocc: _xor(a, b []uint64)
+// gocc-omit-cap: a, b
+void _xor(uint64_t* a, uint64_t a_len, uint64_t* b, uint64_t b_len) {
+    uint64_t n = a_len < b_len ? a_len : b_len;
     #pragma clang loop vectorize(enable) interleave(enable)
     for (uint64_t i = 0; i < n; ++i) {
         a[i] ^= b[i];
     }
 }
 
-void _and_many_avx512(uint64_t* a, uint64_t** b, uint64_t dims) {
-    int64_t n = (dims & 0xffffffff);
-    int64_t m = (dims >> 32);
+// gocc: _and_many(a []uint64, b []*uint64)
+// gocc-omit-cap: a, b
+void _and_many(uint64_t* a, uint64_t a_len, uint64_t** b, uint64_t b_len) {
+    int64_t n = a_len;
+    int64_t m = b_len;
     const int64_t chunk_size = 512;
 
     // Loop over chunks of b
@@ -52,9 +66,11 @@ void _and_many_avx512(uint64_t* a, uint64_t** b, uint64_t dims) {
     }
 }
 
-void _andn_many_avx512(uint64_t* a, uint64_t** b, uint64_t dims) {
-    int64_t n = (dims & 0xffffffff);
-    int64_t m = (dims >> 32);
+// gocc: _andn_many(a []uint64, b []*uint64)
+// gocc-omit-cap: a, b
+void _andn_many(uint64_t* a, uint64_t a_len, uint64_t** b, uint64_t b_len) {
+    int64_t n = a_len;
+    int64_t m = b_len;
     const int64_t chunk_size = 512;
 
     // Loop over chunks of b
@@ -73,9 +89,11 @@ void _andn_many_avx512(uint64_t* a, uint64_t** b, uint64_t dims) {
     }
 }
 
-void _or_many_avx512(uint64_t* a, uint64_t** b, uint64_t dims) {
-    int64_t n = (dims & 0xffffffff);
-    int64_t m = (dims >> 32);
+// gocc: _or_many(a []uint64, b []*uint64)
+// gocc-omit-cap: a, b
+void _or_many(uint64_t* a, uint64_t a_len, uint64_t** b, uint64_t b_len) {
+    int64_t n = a_len;
+    int64_t m = b_len;
     const int64_t chunk_size = 512;
 
     // Loop over chunks of b
@@ -94,9 +112,11 @@ void _or_many_avx512(uint64_t* a, uint64_t** b, uint64_t dims) {
     }
 }
 
-void _xor_many_avx512(uint64_t* a, uint64_t** b, uint64_t dims) {
-    int64_t n = (dims & 0xffffffff);
-    int64_t m = (dims >> 32);
+// gocc: _xor_many(a []uint64, b []*uint64)
+// gocc-omit-cap: a, b
+void _xor_many(uint64_t* a, uint64_t a_len, uint64_t** b, uint64_t b_len) {
+    int64_t n = a_len;
+    int64_t m = b_len;
     const int64_t chunk_size = 512;
 
     // Loop over chunks of b
@@ -113,4 +133,16 @@ void _xor_many_avx512(uint64_t* a, uint64_t** b, uint64_t dims) {
             }
         }
     }
+}
+
+// gocc: _count(a []uint64) uint64
+// gocc-omit-cap: a
+uint64_t _count(uint64_t *a, uint64_t a_len) {
+    uint64_t count = 0;
+
+    for (int i = 0; i < a_len; i++) {
+        count += __builtin_popcountll(a[i]);
+    }
+
+    return count;
 }

@@ -5,33 +5,7 @@ package bitmap
 
 import (
 	"math/bits"
-	"unsafe"
-
-	"github.com/klauspost/cpuid/v2"
 )
-
-const (
-	isUnsupported = iota
-	isAccelerated
-	isAVX512
-)
-
-// Hardware contains the resolved acceleration level
-var hardware = levelOf(cpuid.CPU)
-
-// levelOf returns the hardware acceleration level
-func levelOf(cpu cpuid.CPUInfo) int {
-	switch {
-	case cpu.Supports(cpuid.AVX512F) && cpu.Supports(cpuid.AVX512DQ) && cpu.Supports(cpuid.AVX512BW):
-		return isAVX512
-	case cpu.Supports(cpuid.AVX2) && cpu.Supports(cpuid.FMA3):
-		return isAccelerated
-	case cpu.Supports(cpuid.ASIMD):
-		return isAccelerated
-	default:
-		return isUnsupported
-	}
-}
 
 // Bitmap represents a scalar-backed bitmap index
 type Bitmap []uint64
@@ -229,15 +203,9 @@ func resize(capacity, v int) int {
 	return capacity
 }
 
-// dimensionsOf returns a uint64 containing the packed dimensions
-func dimensionsOf(n, m int) uint64 {
-	return uint64(n) | (uint64(m) << 32)
-}
-
-// pointersOf returns a pointer to an array containing pointers to the
-// first element of each bitmap and the maximum length of all bitmaps
-// simdBinary is one of the accelerated two-operand primitives.
-type simdBinary func(dst, src unsafe.Pointer, n uint64)
+// simdBinary is one of the accelerated two-operand primitives. It works on the
+// words its two arguments have in common.
+type simdBinary func(dst, src []uint64)
 
 // uniformLen returns the word count shared by every source, or zero when the sources
 // differ in length. The _many primitives apply a single count to all of their inputs,
@@ -257,26 +225,21 @@ func uniformLen(other Bitmap, extra []Bitmap) int {
 // one read past its end.
 func foldEach(dst *Bitmap, op simdBinary, other Bitmap, extra []Bitmap) {
 	if len(other) > 0 {
-		op(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(len(other)))
+		op(*dst, other)
 	}
 	for i := range extra {
 		if len(extra[i]) > 0 {
-			op(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&extra[i][0]), uint64(len(extra[i])))
+			op(*dst, extra[i])
 		}
 	}
 }
 
-func pointersOf(other Bitmap, extra []Bitmap) (unsafe.Pointer, int) {
-	out := make([]unsafe.Pointer, len(extra)+1)
-	out[0] = unsafe.Pointer(&other[0])
-	max := 0
-
+// pointersOf returns a pointer to the first word of each bitmap
+func pointersOf(other Bitmap, extra []Bitmap) []*uint64 {
+	out := make([]*uint64, len(extra)+1)
+	out[0] = &other[0]
 	for i := range extra {
-		out[i+1] = unsafe.Pointer(&extra[i][0])
-		if len(extra[i]) > max {
-			max = len(extra[i])
-		}
+		out[i+1] = &extra[i][0]
 	}
-
-	return unsafe.Pointer(&out[0]), max
+	return out
 }

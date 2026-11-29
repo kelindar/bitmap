@@ -4,8 +4,6 @@
 package bitmap
 
 import (
-	"unsafe"
-
 	"github.com/kelindar/simd"
 )
 
@@ -77,14 +75,19 @@ func (dst Bitmap) Range(fn func(x uint32)) {
 	}
 }
 
-// Filter predicate
-type predicate = func(x uint32) byte
-
 // Filter iterates over the bitmap elements and calls a predicate provided for each
 // containing element. If the predicate returns false, the bitmap at the element's
 // position is set to zero.
 func (dst *Bitmap) Filter(f func(x uint32) bool) {
-	fn := *(*predicate)(unsafe.Pointer(&f))
+	// The predicate's answer as a bit. The compiler turns this into a plain
+	// move of the bool, without a branch.
+	fn := func(x uint32) byte {
+		if f(x) {
+			return 1
+		}
+		return 0
+	}
+
 	for blkAt := 0; blkAt < len(*dst); blkAt++ {
 		blk := (*dst)[blkAt]
 		if blk == 0x0 {
