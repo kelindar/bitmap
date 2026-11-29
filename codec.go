@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"reflect"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -24,11 +23,7 @@ func FromBytes(buffer []byte) (out Bitmap) {
 		panic(fmt.Sprintf("bitmap: buffer length expected to be multiple of 8, was %d", len(buffer)))
 	}
 
-	hdr := (*reflect.SliceHeader)(unsafe.Pointer(&out))
-	hdr.Len = len(buffer) >> 3
-	hdr.Cap = hdr.Len
-	hdr.Data = uintptr(unsafe.Pointer(&(buffer)[0]))
-	return out
+	return unsafe.Slice((*uint64)(unsafe.Pointer(&buffer[0])), len(buffer)/8)
 }
 
 // ToBytes converts the bitmap to binary representation without copying the underlying
@@ -38,11 +33,7 @@ func (dst *Bitmap) ToBytes() (out []byte) {
 		return nil
 	}
 
-	hdr := (*reflect.SliceHeader)(unsafe.Pointer(&out))
-	hdr.Len = len(*dst) * 8
-	hdr.Cap = hdr.Len
-	hdr.Data = uintptr(unsafe.Pointer(&(*dst)[0]))
-	return out
+	return unsafe.Slice((*byte)(unsafe.Pointer(&(*dst)[0])), len(*dst)*8)
 }
 
 // ReadFrom reads the bitmap from the reader.

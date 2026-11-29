@@ -5,7 +5,16 @@
 
 package bitmap
 
-import "unsafe"
+import (
+	"golang.org/x/sys/cpu"
+)
+
+var (
+	hasNEON = cpu.ARM64.HasASIMD
+
+	hasAvx2   = false
+	hasAvx512 = false
+)
 
 // And computes the intersection between two bitmaps and stores the result in the current bitmap
 func (dst *Bitmap) And(other Bitmap, extra ...Bitmap) {
@@ -15,14 +24,13 @@ func (dst *Bitmap) And(other Bitmap, extra ...Bitmap) {
 		return
 	}
 
-	switch hardware {
-	case isAccelerated:
+	switch {
+	case hasNEON:
 		switch len(extra) {
 		case 0:
-			_and(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(max))
+			_and(*dst, other)
 		default:
-			vx, _ := pointersOf(other, extra)
-			_and_many(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(max, len(extra)+1))
+			_and_many(*dst, pointersOf(other, extra))
 		}
 	default:
 		and(*dst, max, other, extra)
@@ -38,14 +46,13 @@ func (dst *Bitmap) AndNot(other Bitmap, extra ...Bitmap) {
 		return
 	}
 
-	switch hardware {
-	case isAccelerated:
+	switch {
+	case hasNEON:
 		switch len(extra) {
 		case 0:
-			_andn(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(max))
+			_andn(*dst, other)
 		default:
-			vx, _ := pointersOf(other, extra)
-			_andn_many(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(max, len(extra)+1))
+			_andn_many((*dst)[:max], pointersOf(other, extra))
 		}
 	default:
 		andn(*dst, max, other, extra)
@@ -59,19 +66,18 @@ func (dst *Bitmap) Or(other Bitmap, extra ...Bitmap) {
 	if max == 0 {
 		return
 	}
-
 	dst.grow(max - 1)
-	switch hardware {
-	case isAccelerated:
+
+	switch {
+	case hasNEON:
 		switch len(extra) {
 		case 0:
-			_or(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(len(other)))
+			_or(*dst, other)
 		default:
 			// _or_many applies one word count to every input, so it only fits
 			// sources that share a length; ragged ones are folded in one by one.
 			if n := uniformLen(other, extra); n > 0 {
-				vx, _ := pointersOf(other, extra)
-				_or_many(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(n, len(extra)+1))
+				_or_many((*dst)[:n], pointersOf(other, extra))
 			} else {
 				foldEach(dst, _or, other, extra)
 			}
@@ -87,19 +93,18 @@ func (dst *Bitmap) Xor(other Bitmap, extra ...Bitmap) {
 	if max == 0 {
 		return
 	}
-
 	dst.grow(max - 1)
-	switch hardware {
-	case isAccelerated:
+
+	switch {
+	case hasNEON:
 		switch len(extra) {
 		case 0:
-			_xor(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(len(other)))
+			_xor(*dst, other)
 		default:
 			// _xor_many applies one word count to every input, so it only fits
 			// sources that share a length; ragged ones are folded in one by one.
 			if n := uniformLen(other, extra); n > 0 {
-				vx, _ := pointersOf(other, extra)
-				_xor_many(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(n, len(extra)+1))
+				_xor_many((*dst)[:n], pointersOf(other, extra))
 			} else {
 				foldEach(dst, _xor, other, extra)
 			}
@@ -115,10 +120,9 @@ func (dst Bitmap) Count() int {
 		return 0
 	}
 
-	switch hardware {
-	case isAccelerated:
-		var res uint64
-		_count(unsafe.Pointer(&dst[0]), uint64(len(dst)), unsafe.Pointer(&res))
+	switch {
+	case hasNEON:
+		res := _count(dst)
 		return int(res)
 	default:
 		return count(dst)

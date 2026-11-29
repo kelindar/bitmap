@@ -5,7 +5,27 @@
 
 package bitmap
 
-import "unsafe"
+import (
+	"golang.org/x/sys/cpu"
+)
+
+var (
+	hasAvx2 = cpu.X86.HasAVX2
+
+	// The AVX-512 kernels are built for the F, DQ and VPOPCNTDQ subsets: the
+	// 512-bit VANDPS, VORPS and VXORPS they use belong to DQ, and Count uses
+	// VPOPCNTQ.
+	//
+	// Asking for VPOPCNTDQ also keeps the path off the first processors with
+	// AVX-512 (Skylake-X, Cascade Lake, Cooper Lake), which lack it. Those
+	// lower the clock of a core that runs any 512-bit instruction, and keep
+	// it low for a while: on a Xeon Platinum 8275CL from 3.6 to 3.1 GHz, which
+	// made the code around the kernels 16% slower, while and, or and xor of
+	// two bitmaps were no faster than with AVX2. They use the AVX2 kernels.
+	hasAvx512 = cpu.X86.HasAVX512 && cpu.X86.HasAVX512DQ && cpu.X86.HasAVX512VPOPCNTDQ
+
+	hasNEON = false
+)
 
 // And computes the intersection between two bitmaps and stores the result in the current bitmap
 func (dst *Bitmap) And(other Bitmap, extra ...Bitmap) {
@@ -15,22 +35,20 @@ func (dst *Bitmap) And(other Bitmap, extra ...Bitmap) {
 		return
 	}
 
-	switch hardware {
-	case isAccelerated:
+	switch {
+	case hasAvx512:
 		switch len(extra) {
 		case 0:
-			_and(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(max))
+			_and_avx512(*dst, other)
 		default:
-			vx, _ := pointersOf(other, extra)
-			_and_many(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(max, len(extra)+1))
+			_and_many_avx512(*dst, pointersOf(other, extra))
 		}
-	case isAVX512:
+	case hasAvx2:
 		switch len(extra) {
 		case 0:
-			_and_avx512(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(max))
+			_and(*dst, other)
 		default:
-			vx, _ := pointersOf(other, extra)
-			_and_many_avx512(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(max, len(extra)+1))
+			_and_many(*dst, pointersOf(other, extra))
 		}
 	default:
 		and(*dst, max, other, extra)
@@ -46,22 +64,20 @@ func (dst *Bitmap) AndNot(other Bitmap, extra ...Bitmap) {
 		return
 	}
 
-	switch hardware {
-	case isAccelerated:
+	switch {
+	case hasAvx512:
 		switch len(extra) {
 		case 0:
-			_andn(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(max))
+			_andn_avx512(*dst, other)
 		default:
-			vx, _ := pointersOf(other, extra)
-			_andn_many(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(max, len(extra)+1))
+			_andn_many_avx512((*dst)[:max], pointersOf(other, extra))
 		}
-	case isAVX512:
+	case hasAvx2:
 		switch len(extra) {
 		case 0:
-			_andn_avx512(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(max))
+			_andn(*dst, other)
 		default:
-			vx, _ := pointersOf(other, extra)
-			_andn_many_avx512(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(max, len(extra)+1))
+			_andn_many((*dst)[:max], pointersOf(other, extra))
 		}
 	default:
 		andn(*dst, max, other, extra)
@@ -77,31 +93,29 @@ func (dst *Bitmap) Or(other Bitmap, extra ...Bitmap) {
 	}
 
 	dst.grow(max - 1)
-	switch hardware {
-	case isAccelerated:
+	switch {
+	case hasAvx512:
 		switch len(extra) {
 		case 0:
-			_or(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(len(other)))
+			_or_avx512(*dst, other)
 		default:
 			// _or_many applies one word count to every input, so it only fits
 			// sources that share a length; ragged ones are folded in one by one.
 			if n := uniformLen(other, extra); n > 0 {
-				vx, _ := pointersOf(other, extra)
-				_or_many(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(n, len(extra)+1))
-			} else {
-				foldEach(dst, _or, other, extra)
-			}
-		}
-	case isAVX512:
-		switch len(extra) {
-		case 0:
-			_or_avx512(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(len(other)))
-		default:
-			if n := uniformLen(other, extra); n > 0 {
-				vx, _ := pointersOf(other, extra)
-				_or_many_avx512(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(n, len(extra)+1))
+				_or_many_avx512((*dst)[:n], pointersOf(other, extra))
 			} else {
 				foldEach(dst, _or_avx512, other, extra)
+			}
+		}
+	case hasAvx2:
+		switch len(extra) {
+		case 0:
+			_or(*dst, other)
+		default:
+			if n := uniformLen(other, extra); n > 0 {
+				_or_many((*dst)[:n], pointersOf(other, extra))
+			} else {
+				foldEach(dst, _or, other, extra)
 			}
 		}
 	default:
@@ -117,31 +131,29 @@ func (dst *Bitmap) Xor(other Bitmap, extra ...Bitmap) {
 	}
 
 	dst.grow(max - 1)
-	switch hardware {
-	case isAccelerated:
+	switch {
+	case hasAvx512:
 		switch len(extra) {
 		case 0:
-			_xor(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(len(other)))
+			_xor_avx512(*dst, other)
 		default:
 			// _xor_many applies one word count to every input, so it only fits
 			// sources that share a length; ragged ones are folded in one by one.
 			if n := uniformLen(other, extra); n > 0 {
-				vx, _ := pointersOf(other, extra)
-				_xor_many(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(n, len(extra)+1))
-			} else {
-				foldEach(dst, _xor, other, extra)
-			}
-		}
-	case isAVX512:
-		switch len(extra) {
-		case 0:
-			_xor_avx512(unsafe.Pointer(&(*dst)[0]), unsafe.Pointer(&other[0]), uint64(len(other)))
-		default:
-			if n := uniformLen(other, extra); n > 0 {
-				vx, _ := pointersOf(other, extra)
-				_xor_many_avx512(unsafe.Pointer(&(*dst)[0]), vx, dimensionsOf(n, len(extra)+1))
+				_xor_many_avx512((*dst)[:n], pointersOf(other, extra))
 			} else {
 				foldEach(dst, _xor_avx512, other, extra)
+			}
+		}
+	case hasAvx2:
+		switch len(extra) {
+		case 0:
+			_xor(*dst, other)
+		default:
+			if n := uniformLen(other, extra); n > 0 {
+				_xor_many((*dst)[:n], pointersOf(other, extra))
+			} else {
+				foldEach(dst, _xor, other, extra)
 			}
 		}
 	default:
@@ -155,10 +167,12 @@ func (dst Bitmap) Count() int {
 		return 0
 	}
 
-	switch hardware {
-	case isAccelerated:
-		var res uint64
-		_count(unsafe.Pointer(&dst[0]), uint64(len(dst)), unsafe.Pointer(&res))
+	switch {
+	case hasAvx512:
+		res := _count_avx512(dst)
+		return int(res)
+	case hasAvx2:
+		res := _count(dst)
 		return int(res)
 	default:
 		return count(dst)
