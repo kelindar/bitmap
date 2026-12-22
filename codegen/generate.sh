@@ -2,6 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Set GOCC_SERVER to another endpoint, or to an empty string for local Clang.
+if [[ -z ${GOCC_SERVER+x} ]]; then
+    export GOCC_SERVER=https://gocc.onrender.com
+    # Only send credentials to a server selected explicitly by the caller.
+    unset GOCC_TOKEN
+fi
+
 GOCC="go run github.com/kelindar/gocc/cmd/gocc@v0.4.0"
 
 $GOCC -o ../ --package bitmap simd.c --arch avx2   -O3 -s _avx2
