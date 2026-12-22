@@ -220,7 +220,7 @@ func uniformLen(other Bitmap, extra []Bitmap) int {
 	return n
 }
 
-// foldEach applies op to every source in turn, each over its own length. This is what
+// foldEach applies op to every source in turn, over the words it shares with dst. This is what
 // ragged inputs need: a longer source would be truncated by a shared count, a shorter
 // one read past its end.
 func foldEach(dst *Bitmap, op simdBinary, other Bitmap, extra []Bitmap) {

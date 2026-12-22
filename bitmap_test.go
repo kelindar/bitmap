@@ -419,6 +419,19 @@ func TestCount(t *testing.T) {
 	assert.Equal(t, 9, b.CountTo(128))
 }
 
+func TestCountWithHardware(t *testing.T) {
+	defer detectSIMD()
+	var b Bitmap
+	for i := uint32(0); i < 10000; i += 3 {
+		b.Set(i)
+	}
+	assert.Equal(t, 3334, b.Count())
+	hasAvx512 = false
+	assert.Equal(t, 3334, b.Count())
+	hasAvx2, hasNEON = false, false
+	assert.Equal(t, 3334, b.Count())
+}
+
 func TestGrow(t *testing.T) {
 	bitmap := make(Bitmap, 1, 5)
 	bitmap[0] = 42
@@ -620,10 +633,38 @@ func TestEmptyOr(t *testing.T) {
 	assert.Equal(t, 0, a.Count())
 }
 
+func TestOrEmptyOther(t *testing.T) {
+	a := Bitmap{}
+	a.Set(3)
+	a.Set(200)
+
+	// A bitmap without any words has nothing to add, whichever way it is empty
+	a.Or(nil)
+	a.Or(Bitmap{})
+	a.Or(nil, nil)
+	assert.Equal(t, 2, a.Count())
+	assert.True(t, a.Contains(3))
+	assert.True(t, a.Contains(200))
+}
+
 func TestEmptyXor(t *testing.T) {
 	var a, b Bitmap
 	a.Xor(b)
 	assert.Equal(t, 0, a.Count())
+}
+
+func TestXorEmptyOther(t *testing.T) {
+	a := Bitmap{}
+	a.Set(3)
+	a.Set(200)
+
+	// A bitmap without any words has nothing to add, whichever way it is empty
+	a.Xor(nil)
+	a.Xor(Bitmap{})
+	a.Xor(nil, nil)
+	assert.Equal(t, 2, a.Count())
+	assert.True(t, a.Contains(3))
+	assert.True(t, a.Contains(200))
 }
 
 func TestTruthTables(t *testing.T) {
@@ -742,4 +783,42 @@ func TestManyStopsAtSourceLength(t *testing.T) {
 			assert.Equal(t, Bitmap{tc.head, tc.head, tc.dst, tc.dst}, dst)
 		})
 	}
+}
+
+func TestAndNotRaggedSizes(t *testing.T) {
+	var dst Bitmap
+	dst.Set(1)
+	dst.Set(3)
+	dst.Set(200) // word 3, beyond other
+
+	var other Bitmap
+	other.Set(3) // word 0 only
+
+	var long Bitmap
+	long.Set(200)
+
+	dst.AndNot(other, long)
+	assert.True(t, dst.Contains(1))
+	assert.False(t, dst.Contains(3))
+	assert.False(t, dst.Contains(200), "bit 200 should be removed")
+	assert.Equal(t, 1, dst.Count())
+
+	var empty Bitmap
+	dst.Set(200)
+	dst.AndNot(empty, long)
+	assert.False(t, dst.Contains(200), "bit 200 should be removed")
+	assert.Equal(t, 1, dst.Count())
+
+	var short Bitmap
+	short.Set(1) // word 0 only, shorter than dst
+	dst.Set(3)
+	dst.Set(200)
+	dst.AndNot(long, short)
+	assert.False(t, dst.Contains(1))
+	assert.True(t, dst.Contains(3))
+	assert.Equal(t, 1, dst.Count())
+
+	var none Bitmap
+	none.AndNot(short, long)
+	assert.Equal(t, 0, none.Count())
 }

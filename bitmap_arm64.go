@@ -42,7 +42,7 @@ func (dst *Bitmap) And(other Bitmap, extra ...Bitmap) {
 // Operation works as set subtract: dst - b
 func (dst *Bitmap) AndNot(other Bitmap, extra ...Bitmap) {
 	max := minlen(*dst, other, extra)
-	if max == 0 {
+	if len(*dst) == 0 || (max == 0 && len(extra) == 0) {
 		return
 	}
 
@@ -52,10 +52,14 @@ func (dst *Bitmap) AndNot(other Bitmap, extra ...Bitmap) {
 		case 0:
 			_andn(*dst, other)
 		default:
-			_andn_many((*dst)[:max], pointersOf(other, extra))
+			if max == len(*dst) {
+				_andn_many(*dst, pointersOf(other, extra))
+			} else {
+				foldEach(dst, _andn, other, extra)
+			}
 		}
 	default:
-		andn(*dst, max, other, extra)
+		andn(*dst, other, extra)
 		return
 	}
 }
@@ -63,7 +67,7 @@ func (dst *Bitmap) AndNot(other Bitmap, extra ...Bitmap) {
 // Or computes the union between two bitmaps and stores the result in the current bitmap
 func (dst *Bitmap) Or(other Bitmap, extra ...Bitmap) {
 	max := maxlen(*dst, other, extra)
-	if max == 0 {
+	if max == 0 || (len(other) == 0 && len(extra) == 0) {
 		return
 	}
 	dst.grow(max - 1)
@@ -90,7 +94,7 @@ func (dst *Bitmap) Or(other Bitmap, extra ...Bitmap) {
 // Xor computes the symmetric difference between two bitmaps and stores the result in the current bitmap
 func (dst *Bitmap) Xor(other Bitmap, extra ...Bitmap) {
 	max := maxlen(*dst, other, extra)
-	if max == 0 {
+	if max == 0 || (len(other) == 0 && len(extra) == 0) {
 		return
 	}
 	dst.grow(max - 1)
