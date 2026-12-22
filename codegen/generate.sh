@@ -1,6 +1,8 @@
 #!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
 
-GOCC="go run github.com/mhr3/gocc/cmd/gocc@v0.31.2"
+GOCC="go run github.com/kelindar/gocc/cmd/gocc@v0.4.0"
 
 $GOCC -o ../ --package bitmap simd.c --arch avx2   -O3 -s _avx2
 
