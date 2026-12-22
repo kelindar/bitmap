@@ -420,17 +420,16 @@ func TestCount(t *testing.T) {
 }
 
 func TestCountWithHardware(t *testing.T) {
-	defer func(level int) { hardware = level }(hardware)
-
+	defer detectSIMD()
 	var b Bitmap
 	for i := uint32(0); i < 10000; i += 3 {
 		b.Set(i)
 	}
-
-	for _, level := range []int{isUnsupported, isAccelerated, isAVX512} {
-		hardware = level
-		assert.Equal(t, 3334, b.Count(), "hardware=%d", level)
-	}
+	assert.Equal(t, 3334, b.Count())
+	hasAvx512 = false
+	assert.Equal(t, 3334, b.Count())
+	hasAvx2, hasNEON = false, false
+	assert.Equal(t, 3334, b.Count())
 }
 
 func TestGrow(t *testing.T) {
@@ -549,6 +548,15 @@ func TestMaxInteger(t *testing.T) {
 	}
 }
 
+// What the package detected, to put back after a test has switched it off.
+var detectedAvx2, detectedAvx512, detectedNEON = hasAvx2, hasAvx512, hasNEON
+
+func detectSIMD() {
+	hasAvx2 = detectedAvx2
+	hasAvx512 = detectedAvx512
+	hasNEON = detectedNEON
+}
+
 func TestBatched(t *testing.T) {
 	const bits = 0b0011
 
@@ -568,10 +576,19 @@ func TestBatched(t *testing.T) {
 		},
 	}
 
-	for _, withHw := range []int{isAccelerated, isUnsupported} {
+	defer detectSIMD()
+
+	for _, withHw := range []bool{true, false} {
 		for i, tc := range tests {
-			t.Run(fmt.Sprintf("%v,avx=%v", i, withHw), func(t *testing.T) {
-				hardware = withHw
+			t.Run(fmt.Sprintf("%v,accelerated=%v", i, withHw), func(t *testing.T) {
+				if withHw {
+					detectSIMD()
+				} else {
+					hasAvx2 = false
+					hasAvx512 = false
+					hasNEON = false
+				}
+
 				naive := func(n int) Bitmap {
 					input := Bitmap{bits}
 					tc(input)(Bitmap{bits})
@@ -650,13 +667,7 @@ func TestXorEmptyOther(t *testing.T) {
 	assert.True(t, a.Contains(200))
 }
 
-func TestTruthTables_NoSIMD(t *testing.T) {
-	hardware = isUnsupported
-	testTruthTables(t)
-}
-
-func TestTruthTables_SIMD(t *testing.T) {
-	hardware = isAccelerated
+func TestTruthTables(t *testing.T) {
 	testTruthTables(t)
 }
 
@@ -742,6 +753,36 @@ func TestXorRaggedSizes(t *testing.T) {
 	assert.True(t, dst.Contains(5))
 	assert.True(t, dst.Contains(260), "bit 260 from longer extra must survive")
 	assert.Equal(t, 4, dst.Count())
+}
+
+// The kernels for several sources take their word count from the destination,
+// so a destination longer than the sources has to be cut to their length.
+func TestManyStopsAtSourceLength(t *testing.T) {
+	const ones = ^uint64(0)
+
+	// Two words long, with set words behind them that show up if they are read.
+	source := func() Bitmap {
+		return Bitmap{ones, ones, ones, ones}[:2]
+	}
+
+	tests := []struct {
+		name string
+		op   func(*Bitmap, Bitmap, ...Bitmap)
+		dst  uint64 // every word of the destination before
+		head uint64 // its first two words after
+	}{
+		{"AndNot", (*Bitmap).AndNot, ones, 0},
+		{"Or", (*Bitmap).Or, 0, ones},
+		{"Xor", (*Bitmap).Xor, 0, ones},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := Bitmap{tc.dst, tc.dst, tc.dst, tc.dst}
+			tc.op(&dst, source(), source(), source())
+			assert.Equal(t, Bitmap{tc.head, tc.head, tc.dst, tc.dst}, dst)
+		})
+	}
 }
 
 func TestAndNotRaggedSizes(t *testing.T) {

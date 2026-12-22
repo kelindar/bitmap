@@ -5,6 +5,14 @@
 
 package bitmap
 
+// This build has no accelerated code. The flags are declared for the tests,
+// which switch acceleration off through them.
+var (
+	hasAvx2   = false
+	hasAvx512 = false
+	hasNEON   = false
+)
+
 // And computes the intersection between two bitmaps and stores the result in the current bitmap
 func (dst *Bitmap) And(other Bitmap, extra ...Bitmap) {
 	max := minlen(*dst, other, extra)
