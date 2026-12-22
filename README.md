@@ -161,7 +161,18 @@ count = books.Count() // Now returns 1
 ```
 
 ## Benchmarks
-Benchmarks below were run on a pre-allocated bitmap of **100,000** elements containing with around 50% bits set to one.
+The standalone [benchmark suite](bench) uses [kelindar/bench](https://github.com/kelindar/bench) against the local checkout. Run it from its own Go module:
+
+```sh
+cd bench
+go run .                         # Compare with and update bench.gob
+go run . -bench=and4 -n          # Run a prefix without updating the baseline
+go run -tags noasm . -bench=and4 -n
+```
+
+Bitwise cases use roughly 4K, 100K and 10M bits. For example, `and4` combines four distinct inputs in one call and `and4/loop` uses four successive calls. Both reuse the destination in place. The suite also covers point operations, counting, sparse and dense scans, aggregates, storage and codecs. `copy-filter` includes restoring the input on every iteration.
+
+The historical Go benchmarks below used a preallocated bitmap of **100,000** elements with about half the bits set.
 
 ```
 cpu: Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz

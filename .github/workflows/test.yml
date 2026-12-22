@@ -19,6 +19,9 @@ jobs:
         run: |
           go test -tags noasm -race -covermode atomic -coverprofile=profile.cov ./...
           go test -race ./...
+      - name: Smoke test benchmarks
+        working-directory: bench
+        run: go test ./...
       - name: Upload Coverage
         uses: shogo82148/actions-goveralls@v1
         with:
