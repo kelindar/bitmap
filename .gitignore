@@ -1,1 +1,2 @@
 *.exe
+/bench/bench.gob

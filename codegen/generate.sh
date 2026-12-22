@@ -12,6 +12,7 @@ fi
 GOCC="go run github.com/kelindar/gocc/cmd/gocc@v0.4.0"
 
 $GOCC -o ../ --package bitmap simd.c --arch avx2   -O3 -s _avx2
+$GOCC -o ../ --package bitmap batch.c --arch avx2  -O3 -s _avx2
 
 # -mavx512vpopcntdq is there for _count. The AVX-512 kernels are only used on
 # processors that have that extension, see hasAvx512 in bitmap_amd64.go.

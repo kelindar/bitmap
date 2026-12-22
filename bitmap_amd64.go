@@ -6,6 +6,8 @@
 package bitmap
 
 import (
+	"unsafe"
+
 	"golang.org/x/sys/cpu"
 )
 
@@ -48,7 +50,12 @@ func (dst *Bitmap) And(other Bitmap, extra ...Bitmap) {
 		case 0:
 			_and(*dst, other)
 		default:
-			_and_many(*dst, pointersOf(other, extra))
+			src := pointersOf(other, extra)
+			if canFuse(*dst, src) {
+				_and_four(*dst, src)
+			} else {
+				_and_many(*dst, src)
+			}
 		}
 	default:
 		and(*dst, max, other, extra)
@@ -82,7 +89,12 @@ func (dst *Bitmap) AndNot(other Bitmap, extra ...Bitmap) {
 			_andn(*dst, other)
 		default:
 			if max == len(*dst) {
-				_andn_many(*dst, pointersOf(other, extra))
+				src := pointersOf(other, extra)
+				if canFuse(*dst, src) {
+					_andn_four(*dst, src)
+				} else {
+					_andn_many(*dst, src)
+				}
 			} else {
 				foldEach(dst, _andn, other, extra)
 			}
@@ -121,7 +133,12 @@ func (dst *Bitmap) Or(other Bitmap, extra ...Bitmap) {
 			_or(*dst, other)
 		default:
 			if n := uniformLen(other, extra); n > 0 {
-				_or_many((*dst)[:n], pointersOf(other, extra))
+				out, src := (*dst)[:n], pointersOf(other, extra)
+				if canFuse(out, src) {
+					_or_four(out, src)
+				} else {
+					_or_many(out, src)
+				}
 			} else {
 				foldEach(dst, _or, other, extra)
 			}
@@ -159,7 +176,12 @@ func (dst *Bitmap) Xor(other Bitmap, extra ...Bitmap) {
 			_xor(*dst, other)
 		default:
 			if n := uniformLen(other, extra); n > 0 {
-				_xor_many((*dst)[:n], pointersOf(other, extra))
+				out, src := (*dst)[:n], pointersOf(other, extra)
+				if canFuse(out, src) {
+					_xor_four(out, src)
+				} else {
+					_xor_many(out, src)
+				}
 			} else {
 				foldEach(dst, _xor, other, extra)
 			}
@@ -185,4 +207,22 @@ func (dst Bitmap) Count() int {
 	default:
 		return count(dst)
 	}
+}
+
+// Each source covers dst. Fusion won through 64 KiB per bitmap on the i7-13700K.
+// Keep larger batches on the chunked kernel. The fused C loop requires that
+// no source overlaps dst, since earlier writes can affect subsequent reads.
+func canFuse(dst Bitmap, src []*uint64) bool {
+	if len(src) != 4 || len(dst) > 8192 {
+		return false
+	}
+	start := uintptr(unsafe.Pointer(&dst[0]))
+	size := uintptr(len(dst)) * unsafe.Sizeof(dst[0])
+	for _, p := range src {
+		addr := uintptr(unsafe.Pointer(p))
+		if addr < start+size && start < addr+size {
+			return false
+		}
+	}
+	return true
 }

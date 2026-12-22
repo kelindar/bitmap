@@ -6,6 +6,7 @@ package bitmap
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"strconv"
 	"testing"
 
@@ -821,4 +822,58 @@ func TestAndNotRaggedSizes(t *testing.T) {
 	var none Bitmap
 	none.AndNot(short, long)
 	assert.Equal(t, 0, none.Count())
+}
+
+// Four independent sources exercise the AVX2 batch path and its scalar tail.
+func TestFourInputs(t *testing.T) {
+	defer detectSIMD()
+	hasAvx512 = false
+
+	for _, op := range []struct {
+		name  string
+		apply func(*Bitmap, Bitmap, ...Bitmap)
+	}{
+		{"and", (*Bitmap).And}, {"andnot", (*Bitmap).AndNot},
+		{"or", (*Bitmap).Or}, {"xor", (*Bitmap).Xor},
+	} {
+		for _, n := range []int{1, 3, 4, 5, 6, 7, 512, 1563, 8192, 8193, 156250} {
+			t.Run(fmt.Sprintf("%s/%d", op.name, n), func(t *testing.T) {
+				rng := rand.New(rand.NewPCG(1, 2))
+				makeBits := func() Bitmap {
+					m := make(Bitmap, n+1)[1:]
+					for i := range m {
+						m[i] = rng.Uint64()
+					}
+					return m
+				}
+				dst := makeBits()
+				src := []Bitmap{makeBits(), makeBits(), makeBits(), makeBits()}
+				want := dst.Clone(nil)
+				for _, m := range src {
+					op.apply(&want, m)
+				}
+				op.apply(&dst, src[0], src[1:]...)
+				assert.Equal(t, want, dst)
+			})
+		}
+	}
+
+	t.Run("xor alias", func(t *testing.T) {
+		dst := Bitmap{1, 2, 3, 4, 5}
+		x := Bitmap{6, 7, 8, 9, 10}
+		dst.Xor(x, x, x, dst)
+		assert.Equal(t, Bitmap{0, 0, 0, 0, 0}, dst)
+	})
+
+	t.Run("xor overlap", func(t *testing.T) {
+		buf := Bitmap{1, 2, 3, 4, 5, 6}
+		dst, shifted := buf[:5], buf[1:]
+		x := Bitmap{6, 7, 8, 9, 10}
+		want := buf.Clone(nil)
+		head := want[:5]
+		head.Xor(x)
+		head.Xor(want[1:])
+		dst.Xor(x, x, x, shifted)
+		assert.Equal(t, want, buf)
+	})
 }
