@@ -4,6 +4,7 @@
 package bitmap
 
 import (
+	"math"
 	"math/bits"
 )
 
@@ -93,17 +94,15 @@ func (dst Bitmap) MaxZero() (uint32, bool) {
 // CountTo counts the number of elements in the bitmap up until the specified index. If until
 // is math.MaxUint32, it will return the count. The count is non-inclusive of the index.
 func (dst Bitmap) CountTo(until uint32) int {
-	if len(dst) == 0 {
-		return 0
-	}
-
-	if maxUntil := uint32(len(dst) << 6); until > maxUntil {
-		until = maxUntil
-	}
-
 	// Figure out the index of the last block
-	blkUntil := until >> 6
+	blkUntil := int(until >> 6)
 	bitUntil := until % 64
+
+	// Compare blocks and not bits, a bitmap of the full range has 1<<32 bits which
+	// does not fit in uint32.
+	if until == math.MaxUint32 || blkUntil >= len(dst) {
+		return dst.Count()
+	}
 
 	// Count the bits right before the last block
 	sum := dst[:blkUntil].Count()
