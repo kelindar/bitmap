@@ -1,9 +1,10 @@
 package bitmap
 
 import (
+	"math"
+	"math/rand/v2"
 	"testing"
 
-	"github.com/kelindar/simd"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -241,13 +242,20 @@ func TestAggMax(t *testing.T) {
 
 func TestLeftPack(t *testing.T) {
 	src, index := makeAggregateInput(0x0123456789abcdef, 0x0123456789abcdef)
-	dst := leftPack(&[64]int{}, src, index[0])
-	assert.Equal(t, 32, len(dst))
+	for _, word := range []uint64{index[0], full ^ 1, full ^ (1 << 63), full ^ 0x8000000000000007, full ^ 31} {
+		var want []int
+		for i, v := range src[:64] {
+			if word&(1<<i) != 0 {
+				want = append(want, v)
+			}
+		}
+		assert.Equal(t, want, leftPack(&[64]int{}, src, word))
+	}
 }
 
 // ----------------------------- Naive Aggregation Funcs -----------------------------
 
-func sumNaive[T simd.Number](src []T, index Bitmap) (out T) {
+func sumNaive[T number](src []T, index Bitmap) (out T) {
 	size := minint(len(src), len(index)*64)
 	for i := 0; i < size; i++ {
 		if index.Contains(uint32(i)) {
@@ -257,34 +265,28 @@ func sumNaive[T simd.Number](src []T, index Bitmap) (out T) {
 	return
 }
 
-func minNaive[T simd.Number](src []T, index Bitmap) (T, bool) {
-	if len(src) == 0 || index.Count() == 0 {
-		return 0, false
-	}
-
+func minNaive[T number](src []T, index Bitmap) (T, bool) {
 	size := minint(len(src), len(index)*64)
-	out := src[0]
+	var out T
+	var hit bool
 	for i := 0; i < size; i++ {
-		if index.Contains(uint32(i)) && src[i] < out {
-			out = src[i]
+		if index.Contains(uint32(i)) && (!hit || src[i] < out) {
+			out, hit = src[i], true
 		}
 	}
-	return out, true
+	return out, hit
 }
 
-func maxNaive[T simd.Number](src []T, index Bitmap) (T, bool) {
-	if len(src) == 0 || index.Count() == 0 {
-		return 0, false
-	}
-
+func maxNaive[T number](src []T, index Bitmap) (T, bool) {
 	size := minint(len(src), len(index)*64)
-	out := src[0]
+	var out T
+	var hit bool
 	for i := 0; i < size; i++ {
-		if index.Contains(uint32(i)) && src[i] > out {
-			out = src[i]
+		if index.Contains(uint32(i)) && (!hit || src[i] > out) {
+			out, hit = src[i], true
 		}
 	}
-	return out, true
+	return out, hit
 }
 
 func makeAggregateInput(filter1, filter2 uint64) ([]int, Bitmap) {
@@ -343,4 +345,135 @@ func runFull(b *testing.B, name string, f func(index Bitmap)) {
 			f(index)
 		}
 	})
+}
+
+// BenchmarkDensity uses a 16K-row column chunk. Restore the input on every Filter.
+func BenchmarkDensity(b *testing.B) {
+	const rows = 16384
+	r := rand.New(rand.NewPCG(1, 2))
+	values := make([]int64, rows)
+	floats := make([]float32, rows)
+	for i := range values {
+		values[i] = int64(r.Uint64())
+		floats[i] = float32(values[i])
+	}
+	for _, density := range []string{"1%", "50%", "95%", "99%", "runs", "full"} {
+		b.Run(density, func(b *testing.B) {
+			m := make(Bitmap, rows/64)
+			for i := range m {
+				switch density {
+				case "runs":
+					if i%8 < 4 {
+						m[i] = full
+					}
+				case "full":
+					m[i] = full
+				default:
+					pct := map[string]int{"1%": 1, "50%": 50, "95%": 95, "99%": 99}[density]
+					for j := range 64 {
+						if r.IntN(100) < pct {
+							m[i] |= 1 << j
+						}
+					}
+				}
+			}
+			dst := make(Bitmap, len(m))
+			var sum int64
+			visit := func(i uint32) { sum += int64(i) }
+			keep := func(i uint32) bool { return values[i] > 0 }
+			b.Run("Range", func(b *testing.B) {
+				for b.Loop() {
+					m.Range(visit)
+				}
+			})
+			b.Run("Filter", func(b *testing.B) {
+				for b.Loop() {
+					copy(dst, m)
+					dst.Filter(keep)
+				}
+			})
+			b.Run("Sum", func(b *testing.B) {
+				for b.Loop() {
+					Sum(values, m)
+				}
+			})
+			b.Run("Min", func(b *testing.B) {
+				for b.Loop() {
+					Min(values, m)
+				}
+			})
+			b.Run("Max", func(b *testing.B) {
+				for b.Loop() {
+					Max(values, m)
+				}
+			})
+			b.Run("SumFloat", func(b *testing.B) {
+				for b.Loop() {
+					Sum(floats, m)
+				}
+			})
+			b.Run("MinFloat", func(b *testing.B) {
+				for b.Loop() {
+					Min(floats, m)
+				}
+			})
+			b.Run("MaxFloat", func(b *testing.B) {
+				for b.Loop() {
+					Max(floats, m)
+				}
+			})
+		})
+	}
+}
+
+func TestVisitOrder(t *testing.T) {
+	m := Bitmap{1<<63 | 1, 0, full, full ^ 3, full ^ 1<<63}
+	var want, got []uint32
+	for i := range uint32(len(m) * 64) {
+		if m.Contains(i) {
+			want = append(want, i)
+		}
+	}
+	m.Range(func(i uint32) { got = append(got, i) })
+	assert.Equal(t, want, got)
+	got = nil
+	m.Filter(func(i uint32) bool { got = append(got, i); return i%2 == 0 })
+	assert.Equal(t, want, got)
+	assert.Equal(t, Bitmap{1, 0, 0x5555555555555555, 0x5555555555555554, 0x5555555555555555}, m)
+}
+
+func TestMaskedInt64(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	values := make([]int64, 257)
+	for i := range values {
+		values[i] = int64(r.Uint64())
+	}
+	values[0], values[63] = math.MaxInt64, math.MinInt64
+	for _, word := range []uint64{0, 1, 1 << 63, full ^ 1, full ^ 15, full ^ 31, r.Uint64(), full} {
+		m := Bitmap{word, 0, full, r.Uint64(), full}
+		for _, n := range []int{63, 64, 192, 255, 257} {
+			src := values[:n]
+			assert.Equal(t, sumNaive(src, m), Sum(src, m))
+			lo, ok := minNaive(src, m)
+			got, hit := Min(src, m)
+			assert.Equal(t, ok, hit)
+			assert.Equal(t, lo, got)
+			hi, ok := maxNaive(src, m)
+			got, hit = Max(src, m)
+			assert.Equal(t, ok, hit)
+			assert.Equal(t, hi, got)
+		}
+	}
+}
+
+func TestNegativeMax(t *testing.T) {
+	values := make([]int, 128)
+	for i := range values {
+		values[i] = -i - 1
+	}
+	for _, mask := range []Bitmap{{full}, {full, 0}} {
+		got, ok := Max(values, mask)
+		assert.True(t, ok)
+		assert.Equal(t, -1, got)
+	}
 }

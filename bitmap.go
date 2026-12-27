@@ -196,8 +196,12 @@ func resize(capacity, v int) int {
 		capacity = threshold
 	}
 
-	for 0 < capacity && capacity < (v+1) {
-		capacity += (capacity + 3*threshold) / 4
+	for capacity <= v {
+		next := capacity + (capacity+3*threshold)/4
+		if next <= capacity {
+			return v // Growth overflowed. Request only the required size.
+		}
+		capacity = next
 	}
 	return capacity
 }

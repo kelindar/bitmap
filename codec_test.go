@@ -6,6 +6,7 @@ package bitmap
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"math/rand"
 	"strings"
@@ -24,6 +25,20 @@ func BenchmarkCodec(b *testing.B) {
 	run(b, "read-from", func(index Bitmap) {
 		ReadFrom(tmp)
 	})
+}
+
+func TestReadHeader(t *testing.T) {
+	for size := 0; size < 4; size++ {
+		dst := Bitmap{42}
+		n, err := dst.ReadFrom(bytes.NewReader(make([]byte, size)))
+		want := io.ErrUnexpectedEOF
+		if size == 0 {
+			want = io.EOF
+		}
+		assert.ErrorIs(t, err, want)
+		assert.Equal(t, int64(size), n)
+		assert.Equal(t, Bitmap{42}, dst)
+	}
 }
 
 func TestSaveLoad(t *testing.T) {
@@ -186,4 +201,27 @@ func TestCloneIntoLargerDestination(t *testing.T) {
 
 	clone.Set(400)
 	assert.False(t, clone.Contains(300))
+}
+
+func TestReadReuse(t *testing.T) {
+	for _, first := range []Bitmap{{1}, {}} {
+		var stream bytes.Buffer
+		second := Bitmap{2}
+		size, err := first.WriteTo(&stream)
+		assert.NoError(t, err)
+		_, err = second.WriteTo(&stream)
+		assert.NoError(t, err)
+
+		dst := Bitmap{9, 9}
+		n, err := dst.ReadFrom(&stream)
+		assert.NoError(t, err)
+		assert.Equal(t, size, n)
+		assert.Equal(t, first, dst)
+		dst.Grow(127)
+		assert.Zero(t, dst[1])
+
+		next, err := ReadFrom(&stream)
+		assert.NoError(t, err)
+		assert.Equal(t, second, next)
+	}
 }

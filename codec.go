@@ -36,7 +36,7 @@ func (dst *Bitmap) ToBytes() (out []byte) {
 	return unsafe.Slice((*byte)(unsafe.Pointer(&(*dst)[0])), len(*dst)*8)
 }
 
-// ReadFrom reads the bitmap from the reader.
+// ReadFrom reads one bitmap written by WriteTo.
 func ReadFrom(r io.Reader) (Bitmap, error) {
 	var output Bitmap
 	_, err := output.ReadFrom(r)
@@ -64,17 +64,19 @@ func (dst *Bitmap) WriteTo(w io.Writer) (int64, error) {
 	return int64(n1 + n2), err
 }
 
-// ReadFrom reads data from r until EOF or error. The return value n is the number of
-// bytes read. Any error except EOF encountered during the read is also returned.
+// ReadFrom reads one bitmap written by WriteTo and returns the bytes read,
+// including the four-byte length header.
 func (dst *Bitmap) ReadFrom(r io.Reader) (int64, error) {
 	var header [4]byte
 	if n, err := io.ReadFull(r, header[:]); err != nil {
 		return int64(n), err
 	}
 
-	// If bitmap is too small, create one of the required size
-	if size := int(binary.BigEndian.Uint32(header[:4])) / 8; size > len(*dst) {
+	// Limit the read to this record and clear any words that Grow could expose.
+	if size := int(binary.BigEndian.Uint32(header[:]) / 8); size > len(*dst) {
 		*dst = make(Bitmap, size)
+	} else {
+		dst.shrink(size)
 	}
 
 	// Read into the buffer

@@ -1,9 +1,7 @@
 <p align="center">
 <img width="300" height="100" src=".github/logo.png" border="0" alt="kelindar/bitmap">
 <br>
-<img src="https://img.shields.io/github/go-mod/go-version/kelindar/bitmap" alt="Go Version">
 <a href="https://pkg.go.dev/github.com/kelindar/bitmap"><img src="https://pkg.go.dev/badge/github.com/kelindar/bitmap" alt="PkgGoDev"></a>
-<a href="https://goreportcard.com/report/github.com/kelindar/bitmap"><img src="https://goreportcard.com/badge/github.com/kelindar/bitmap" alt="Go Report Card"></a>
 <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"></a>
 <a href="https://coveralls.io/github/kelindar/bitmap"><img src="https://coveralls.io/repos/github/kelindar/bitmap/badge.svg" alt="Coverage"></a>
 </p>
@@ -52,7 +50,7 @@ Perhaps one of the most useful features of this package is the vectorized implem
 <img width="630" height="175" src=".github/bitmap1.png" border="0" alt="kelindar/bitmap">
 </p>
 
-Now, if we want to find all books that were recently published and have an ebook available, we can use an `And()` method on our two bitmaps in order to combine them. In the example below we retrieve 3 hypothetical bitmaps and combine them to answer our query by calling and `And()` method to mutate the `books` bitmap twice.
+Now, if we want to find all books that were recently published and have an ebook available, we can use an `And()` method on our two bitmaps in order to combine them. In the example below we retrieve 3 hypothetical bitmaps and combine them to answer our query by calling the `And()` method to mutate the `books` bitmap twice.
 
 ```go
 books  := bitmapFor("books")           // bitmap.Bitmap
@@ -68,7 +66,7 @@ books.And(ebooks)
 <img width="630" height="175" src=".github/bitmap2.png" border="0" alt="kelindar/bitmap">
 </p>
 
-Now, what if we want to find recently published books which has e-book available but are *not* best-sellers? In that case, we could use binary `AndNot()` operation that hardware exposes. In the example below we combine
+Now, what if we want to find recently published books which have an e-book available but are *not* best-sellers? In that case, we could use binary `AndNot()` operation that hardware exposes.
 
 ```go
 books.And(recent)
@@ -82,16 +80,16 @@ books.AndNot(bestsellers)
 
 ## Single Bit Operations
 
-When dealing with single elements, this package supports simple single-bit operations. They include `Set()` and `Remove()` to set a bit to one and to zero respectively, as well as `Contans()` to check for a presence (value set to one) of a certain bit. These methods are simple to use and setting a bit which is out of range would automatically resize the bitmap.
+When dealing with single elements, this package supports simple single-bit operations. They include `Set()` and `Remove()` to set a bit to one and to zero respectively, as well as `Contains()` to check for a presence (value set to one) of a certain bit. These methods are simple to use and setting a bit which is out of range would automatically resize the bitmap.
 
 In the example below we're creating a bitmap, setting one bit to one, checking its presence and setting it back to zero after.
 
 ```go
 var books bitmap.Bitmap
 
-books.Set(3)                 // Set the 3rd bit to '1'
+books.Set(3)                 // Set bit 3 to '1'
 hasBook := books.Contains(3) // Returns 'true'
-books.Remove(3)              // Set the 3rd bit to '0'
+books.Remove(3)              // Set bit 3 to '0'
 ```
 
 ## Bit Count and Search
@@ -112,13 +110,12 @@ On the other hand, you might want to find a specific bit either set to one or to
 
 ## Iterate and Filter
 
-The bits in the bitmap can also be iterated over using the `Range` method. It is a simple loop which iterates over and calls a callback. If the callback returns false, then the iteration is halted (similar to `sync.Map`).
+The bits in the bitmap can also be iterated over using the `Range` method. The callback is called once for each set bit in ascending order.
 
 ```go
 // Iterate over the bits in the bitmap
-bitmap.Range(func(x uint32) bool {
+books.Range(func(x uint32) {
     println(x)
-    return true
 })
 ```
 
@@ -126,7 +123,7 @@ Another way of iterating is using the `Filter` method. It iterates similarly to 
 
 ```go
 // Filter iterates over the bits and applies a callback
-bitmap.Filter(func(x uint32) bool {
+books.Filter(func(x uint32) bool {
     return x % 2 == 0
 })
 ```
@@ -202,4 +199,4 @@ We are open to contributions, feel free to submit a pull request and we'll revie
 
 ## License
 
-Tile is licensed under the [MIT License](LICENSE).
+Bitmap is licensed under the [MIT License](LICENSE).
