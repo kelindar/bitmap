@@ -3,30 +3,25 @@
 <br>
 <img src="https://img.shields.io/github/go-mod/go-version/kelindar/bitmap" alt="Go Version">
 <a href="https://pkg.go.dev/github.com/kelindar/bitmap"><img src="https://pkg.go.dev/badge/github.com/kelindar/bitmap" alt="PkgGoDev"></a>
-<a href="https://goreportcard.com/report/github.com/kelindar/bitmap"><img src="https://goreportcard.com/badge/github.com/kelindar/bitmap" alt="Go Report Card"></a>
 <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"></a>
 <a href="https://coveralls.io/github/kelindar/bitmap"><img src="https://coveralls.io/repos/github/kelindar/bitmap/badge.svg" alt="Coverage"></a>
 </p>
 
-
 ## SIMD-Vectorized Bitmap (Bitset) in Go
 
-This package contains a bitmap implementation, backed by a slice of `[]uint64` and designed for *dense* small or medium collections. This implementation focuses on high performance by avoiding heap allocations, unrolling loops and implementing SIMD vectorization in assembly.
+A `bitmap.Bitmap` is a slice of 64-bit words. Its zero value is ready to use. Each word holds 64 consecutive indexes, so storage depends on the largest index you set. This works well for dense sets such as row indexes in [kelindar/column](https://github.com/kelindar/column). For widely spaced indexes, consider a compressed representation such as [Roaring](https://github.com/RoaringBitmap/roaring).
 
 ## Features
 
- * Optimized for **zero heap allocation** for all of the important methods of the bitmap.
- * Optimized by **vectorized instructions (SIMD)** used for certain operations such as boolean algebra.
- * Support for **boolean algebra** that makes it perfect to implement [bitmap indexes](https://en.wikipedia.org/wiki/Bitmap_index).
- * Support for **bit counting** with operations such `Min()`, `Max()`, `Count()` and more.
- * Support for **fast iteration** over bits set to one by using an unrolled loop.
- * Support for **in-place filtering** based on a user-defined predicate.
- * Support for **binary encoding** and can be read/written and has a no-copy slice conversion.
- * Support for **reusability** by providing `Clone()` and `Clear()` operations.
+- Combine bitmaps in place with `And`, `AndNot`, `Or`, and `Xor`.
+- Count bits, find the first or last set or clear bit, and visit set bits in order.
+- Filter indexes in place or compute the sum, minimum, and maximum of selected values.
+- Reuse storage with `Clone` and `Clear`. Growing a bitmap beyond its capacity allocates new storage.
+- Read and write binary records with `ReadFrom` and `WriteTo`. For zero-copy access to the underlying words, `ToBytes` and `FromBytes` share memory with their input and omit the record header.
+
+The package selects accelerated operations at runtime on supported amd64 and ARM64 CPUs. Build with `-tags noasm` to use the Go implementations.
 
 ## Documentation
-
-The general idea of this package is to have a dead simple way of creating bitmaps (bitsets) that provide maximum performance on the modern hardware by using vectorized single-instruction multiple data ([SIMD](https://en.wikipedia.org/wiki/SIMD)) operations. As opposed to something as [roaring bitmaps](https://github.com/RoaringBitmap/roaring) which are excellent for sparse data, this implementation is designed to be used for small or medium dense bit sets. I've used this package to build a columnar in-memory store, so if you want to see how it can be used for indexing, have a look at [kelindar/column](https://github.com/kelindar/column). I'd like to specifically point out the indexing part and how bitmaps can be used as a good alternative to B*Trees and Hash Maps.
 
 - [Boolean Algebra](#boolean-algebra)
 - [Single Bit Operations](#single-bit-operations)
@@ -35,8 +30,7 @@ The general idea of this package is to have a dead simple way of creating bitmap
 - [Example Usage](#example-usage)
 - [Benchmarks](#benchmarks)
 - [Contributing](#contributing)
-
-First, here's what you need to do in order to import this package.
+- [License](#license)
 
 ```go
 import "github.com/kelindar/bitmap"
@@ -44,124 +38,117 @@ import "github.com/kelindar/bitmap"
 
 ## Boolean Algebra
 
-Perhaps one of the most useful features of this package is the vectorized implementation of boolean operations allowing us to perform boolean algebra on multiple bitmaps. For example, let's imagine that we have a dataset containing books, and four bitmaps defining one of the four properties of each book. In the figure below, you can imagine that our books can be on "columns" and each bit in a bitmap defines whether this attribute exists on a book or not.
-
-
+Each column in the diagram represents a book. Each row is a bitmap for one property. A set bit means that the book has that property.
 
 <p align="center">
-<img width="630" height="175" src=".github/bitmap1.png" border="0" alt="kelindar/bitmap">
+<img width="630" height="175" src=".github/bitmap1.png" border="0" alt="Four property bitmaps for twelve books">
 </p>
 
-Now, if we want to find all books that were recently published and have an ebook available, we can use an `And()` method on our two bitmaps in order to combine them. In the example below we retrieve 3 hypothetical bitmaps and combine them to answer our query by calling and `And()` method to mutate the `books` bitmap twice.
+To find recent books available as e-books, intersect the two bitmaps. Boolean operations modify the receiver, so clone the first bitmap to keep the original index intact. The examples below number the columns from zero, left to right.
 
 ```go
-books  := bitmapFor("books")           // bitmap.Bitmap
-recent := bitmapFor("books_recent")    // bitmap.Bitmap
-ebooks := bitmapFor("books_has_ebook") // bitmap.Bitmap
-
-// And operation actually mutates our "books" bitmap
-books.And(recent)
-books.And(ebooks)
+recent := bitmap.Bitmap{0b1110_1011_0101}
+ebooks := bitmap.Bitmap{0b1101_1101_0111}
+books := recent.Clone(nil)
+books.And(ebooks) // indexes 0, 2, 4, 7, 10, 11
 ```
 
 <p align="center">
-<img width="630" height="175" src=".github/bitmap2.png" border="0" alt="kelindar/bitmap">
+<img width="630" height="175" src=".github/bitmap2.png" border="0" alt="Six books match both the recent and e-book indexes">
 </p>
 
-Now, what if we want to find recently published books which has e-book available but are *not* best-sellers? In that case, we could use binary `AndNot()` operation that hardware exposes. In the example below we combine
+To exclude bestsellers, clear their bits from the result.
 
 ```go
-books.And(recent)
-books.And(ebooks)
-books.AndNot(bestsellers) 
+bestsellers := bitmap.Bitmap{0b1100_0100_0010}
+books.AndNot(bestsellers) // indexes 0, 2, 4, 7
 ```
 
 <p align="center">
-<img width="630" height="175" src=".github/bitmap3.png" border="0" alt="kelindar/bitmap">
+<img width="630" height="175" src=".github/bitmap3.png" border="0" alt="Four recent e-books remain after excluding bestsellers">
 </p>
 
 ## Single Bit Operations
 
-When dealing with single elements, this package supports simple single-bit operations. They include `Set()` and `Remove()` to set a bit to one and to zero respectively, as well as `Contans()` to check for a presence (value set to one) of a certain bit. These methods are simple to use and setting a bit which is out of range would automatically resize the bitmap.
-
-In the example below we're creating a bitmap, setting one bit to one, checking its presence and setting it back to zero after.
+Indexes start at zero. `Set` grows the bitmap as needed. Outside the current bitmap, `Contains` returns false and `Remove` does nothing.
 
 ```go
 var books bitmap.Bitmap
-
-books.Set(3)                 // Set the 3rd bit to '1'
-hasBook := books.Contains(3) // Returns 'true'
-books.Remove(3)              // Set the 3rd bit to '0'
+books.Set(3)
+println(books.Contains(3)) // true
+books.Remove(3)
+println(books.Contains(3)) // false
 ```
 
 ## Bit Count and Search
 
-When using a bitmap for indexing or free-list purposes, you will often find yourself in need of counting how many bits are set in a bitmap. This operation actually has a specialized hardware instruction `POPCNT` and an efficient implementation is included in this library. The example below shows how you can simply count the number of bits in a bitmap by calling the `Count()` method.
+`Count` counts set bits. `CountTo(n)` counts set bits before index `n`, with `math.MaxUint32` reserved for the full count.
 
 ```go
-// Counts number of bits set to '1'
-numBooks := books.Count()
+books := bitmap.Bitmap{0b1011}
+println(books.Count())    // 3
+println(books.CountTo(3)) // 2
 ```
 
-On the other hand, you might want to find a specific bit either set to one or to zero, the methods `Min()`, `Max()` allow you to find first or last bit set to one while `MinZero()` and `MaxZero()` allow you to find first or last bit set to zero. The figure below demonstrates an example of that.
+`Min` and `Max` find the first and last set bits. `MinZero` and `MaxZero` find the first and last clear bits. Each returns an index and a boolean indicating whether it found a match.
 
 <p align="center">
-<img width="630" height="125" src=".github/bitmap4.png" border="0" alt="kelindar/bitmap">
+<img width="630" height="125" src=".github/bitmap4.png" border="0" alt="First and last set and clear bits in a twelve-position illustration">
 </p>
 
+The diagram illustrates twelve positions. In Go, searches cover every bit in the bitmap's words. For example, `bitmap.Bitmap{1}.MaxZero()` returns `63, true`.
 
 ## Iterate and Filter
 
-The bits in the bitmap can also be iterated over using the `Range` method. It is a simple loop which iterates over and calls a callback. If the callback returns false, then the iteration is halted (similar to `sync.Map`).
+`Range` calls the callback once for each set bit in ascending index order. The callback has no return value. `Filter` clears each bit for which its predicate returns false and continues with the next set bit.
 
 ```go
-// Iterate over the bits in the bitmap
-bitmap.Range(func(x uint32) bool {
-    println(x)
-    return true
+books := bitmap.Bitmap{0b1101}
+books.Range(func(i uint32) {
+    println(i) // 0, 2, 3
 })
-```
-
-Another way of iterating is using the `Filter` method. It iterates similarly to `Range` but the callback returns a boolean value, and if it returns `false` then the current bit will be cleared in the underlying bitmap. You could accomplish the same using `Range` and `Remove` but `Filter` is significantly faster.
-
-```go
-// Filter iterates over the bits and applies a callback
-bitmap.Filter(func(x uint32) bool {
-    return x % 2 == 0
+books.Filter(func(i uint32) bool {
+    return i%2 == 0
 })
+// Only indexes 0 and 2 remain.
 ```
 
 ## Example Usage
 
-In its simplest form, you can use the bitmap as a bitset, set and remove bits. This is quite useful as an index (free/fill-list) for an array of data.
+Use a bitmap to select rows from a slice. The package functions `Sum`, `Min`, and `Max` operate on the selected values. The methods `selected.Min()` and `selected.Max()` return indexes.
 
 ```go
-import "github.com/kelindar/bitmap"
+package main
+
+import (
+    "fmt"
+
+    "github.com/kelindar/bitmap"
+)
+
+func main() {
+    prices := []int64{12, 30, 8, 25}
+    var selected bitmap.Bitmap
+    selected.Set(0)
+    selected.Set(2)
+
+    fmt.Println(bitmap.Sum(prices, selected)) // 20
+    fmt.Println(bitmap.Min(prices, selected)) // 8 true
+    fmt.Println(bitmap.Max(prices, selected)) // 12 true
+}
 ```
 
-```go
-var books bitmap.Bitmap
-books.Set(300)      // sets 300-th bit
-books.Set(400)      // sets 400-th bit
-books.Set(600)      // sets 600-th bit (auto-resized)
-books.Contains(300) // returns true
-books.Contains(301) // returns false
-books.Remove(400)   // clears 400-th bit
-
-// Min, Max, Count
-min, ok := books.Min() // returns 300
-max, ok := books.Max() // returns 600
-count := books.Count() // returns 2
-
-// Boolean algebra
-var other bitmap.Bitmap
-other.Set(300)
-books.And(other)      // Intersection
-count = books.Count() // Now returns 1
-```
+With no selected values, `Sum` returns zero and both `Min` and `Max` return zero and false. Bits beyond the end of the slice are ignored.
 
 ## Benchmarks
-The standalone [benchmark suite](bench) uses [kelindar/bench](https://github.com/kelindar/bench) against the local checkout. Run it from its own Go module:
+
+Run the Go benchmarks from the repository root. `BenchmarkDensity` measures iteration, filtering, and aggregation on 16,384 positions at several densities and with alternating runs of full and empty words. `BenchmarkDense` compares reductions across numeric types on a full bitmap.
+
+```sh
+go test -run '^$' -bench '^(BenchmarkDensity|BenchmarkDense)$' -benchmem
+```
+
+The standalone [benchmark suite](bench) uses [kelindar/bench](https://github.com/kelindar/bench) against the local checkout. Run it from its own Go module.
 
 ```sh
 cd bench
@@ -172,34 +159,10 @@ go run -tags noasm . -bench=and4 -n
 
 Bitwise cases use roughly 4K, 100K and 10M bits. For example, `and4` combines four distinct inputs in one call and `and4/loop` uses four successive calls. Both reuse the destination in place. The suite also covers point operations, counting, sparse and dense scans, aggregates, storage and codecs. `copy-filter` includes restoring the input on every iteration.
 
-The historical Go benchmarks below used a preallocated bitmap of **100,000** elements with about half the bits set.
-
-```
-cpu: Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz
-BenchmarkBitmap/set-8         552331321    4.319 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/remove-8     1000000000    1.621 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/contains-8   1000000000    1.309 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/clear-8        26083383    90.45 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/ones-8          6751939    347.9 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/min-8         757831477    3.137 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/max-8        1000000000    1.960 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/min-zero-8    776620110    3.081 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/max-zero-8   1000000000    1.536 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/count-8         6071037    382.5 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/count-to-8     82777459    28.85 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/clone-8        20654008    111.5 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/and-8          16813963    143.6 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/andnot-8       16961106    141.9 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/or-8           16999562    141.7 ns/op    0 B/op    0 allocs/op
-BenchmarkBitmap/xor-8          16954036    144.7 ns/op    0 B/op    0 allocs/op
-BenchmarkRange/range-8            18225   131908 ns/op    0 B/op    0 allocs/op
-BenchmarkRange/filter-8           25636    93630 ns/op    0 B/op    0 allocs/op
-```
-
 ## Contributing
 
-We are open to contributions, feel free to submit a pull request and we'll review it as quickly as we can. This library is maintained by [Roman Atachiants](https://www.linkedin.com/in/atachiants/)
+Pull requests are welcome. [Roman Atachiants](https://www.linkedin.com/in/atachiants/) maintains this library.
 
 ## License
 
-Tile is licensed under the [MIT License](LICENSE).
+Bitmap is licensed under the [MIT License](LICENSE).
