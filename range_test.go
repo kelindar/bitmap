@@ -465,3 +465,15 @@ func TestMaskedInt64(t *testing.T) {
 		}
 	}
 }
+
+func TestNegativeMax(t *testing.T) {
+	values := make([]int, 128)
+	for i := range values {
+		values[i] = -i - 1
+	}
+	for _, mask := range []Bitmap{{full}, {full, 0}} {
+		got, ok := Max(values, mask)
+		assert.True(t, ok)
+		assert.Equal(t, -1, got)
+	}
+}

@@ -4,6 +4,7 @@
 package bitmap
 
 import (
+	"math"
 	"math/bits"
 )
 
@@ -90,27 +91,16 @@ func (dst Bitmap) MaxZero() (uint32, bool) {
 	return 0, false
 }
 
-// CountTo counts the number of elements in the bitmap up until the specified index. If until
-// is math.MaxUint32, it will return the count. The count is non-inclusive of the index.
+// CountTo counts set bits before until. math.MaxUint32 requests the full count.
 func (dst Bitmap) CountTo(until uint32) int {
-	if len(dst) == 0 {
-		return 0
+	// A full bitmap has 2^32 bits, so compare word indexes rather than bit lengths.
+	word := int(until >> 6)
+	if until == math.MaxUint32 || word >= len(dst) {
+		return dst.Count()
 	}
-
-	if maxUntil := uint32(len(dst) << 6); until > maxUntil {
-		until = maxUntil
-	}
-
-	// Figure out the index of the last block
-	blkUntil := until >> 6
-	bitUntil := until % 64
-
-	// Count the bits right before the last block
-	sum := dst[:blkUntil].Count()
-
-	// Count the bits at the end
-	if bitUntil > 0 {
-		sum += bits.OnesCount64(dst[blkUntil] << (64 - uint64(bitUntil)))
+	sum := dst[:word].Count()
+	if bit := until % 64; bit > 0 {
+		sum += bits.OnesCount64(dst[word] << (64 - bit))
 	}
 	return sum
 }
@@ -197,8 +187,12 @@ func resize(capacity, v int) int {
 		capacity = threshold
 	}
 
-	for 0 < capacity && capacity < (v+1) {
-		capacity += (capacity + 3*threshold) / 4
+	for capacity <= v {
+		next := capacity + (capacity+3*threshold)/4
+		if next <= capacity {
+			return v // Growth overflowed. Request only the required size.
+		}
+		capacity = next
 	}
 	return capacity
 }

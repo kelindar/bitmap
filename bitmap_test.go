@@ -500,6 +500,7 @@ func TestAnd_ConsecutiveAnd_DifferentBitmapSizes(t *testing.T) {
 }
 
 func TestResizeBitmap(t *testing.T) {
+	assert.Equal(t, math.MaxInt-1, resize(math.MaxInt-2, math.MaxInt-1))
 	assert.Equal(t, 1, resize(100, 0))
 	assert.Equal(t, 2, resize(100, 1))
 	assert.Equal(t, 4, resize(100, 2))
@@ -889,12 +890,14 @@ func TestBatchLengths(t *testing.T) {
 	t.Run("ragged sources", func(t *testing.T) {
 		dst := Bitmap{1, 2, 4}
 		var lengths []int
-		foldEach(&dst, func(a, b []uint64) {
+		apply := func(a, b []uint64) {
 			lengths = append(lengths, len(b))
 			for i := 0; i < min(len(a), len(b)); i++ {
 				a[i] |= b[i]
 			}
-		}, Bitmap{8, 16}, []Bitmap{nil, {32}, {64, 128, 256, 512}})
+		}
+		foldEach(&dst, apply, Bitmap{8, 16}, []Bitmap{nil, {32}})
+		foldEach(&dst, apply, nil, []Bitmap{{64, 128, 256, 512}})
 		assert.Equal(t, []int{2, 1, 4}, lengths)
 		assert.Equal(t, Bitmap{105, 146, 260}, dst)
 	})
@@ -904,4 +907,41 @@ func TestBatchLengths(t *testing.T) {
 		dst.And(Bitmap{7, 7, 7}, Bitmap{6}, Bitmap{3, 3})
 		assert.Equal(t, Bitmap{2}, dst)
 	})
+}
+
+func TestCountToLimit(t *testing.T) {
+	// The bit length is 2^32, although every valid index fits in a uint32.
+	m := make(Bitmap, 1<<26)
+	m.Set(0)
+	m.Set(math.MaxUint32)
+	assert.Equal(t, 1, m.CountTo(1))
+	assert.Equal(t, 1, m.CountTo(64))
+	assert.Equal(t, 2, m.CountTo(math.MaxUint32))
+}
+
+func TestRemoveOutside(t *testing.T) {
+	m := Bitmap{7}
+	m.Remove(64)
+	assert.Equal(t, Bitmap{7}, m)
+}
+
+func TestEmptyOperands(t *testing.T) {
+	var empty Bitmap
+	empty.Or(nil, nil)
+	empty.Xor(nil, nil)
+	assert.Empty(t, empty)
+
+	m := Bitmap{7}
+	m.AndNot(nil)
+	assert.Equal(t, Bitmap{7}, m)
+	m.AndNot(nil, Bitmap{2})
+	assert.Equal(t, Bitmap{5}, m)
+}
+
+func TestAdjacentSources(t *testing.T) {
+	// Disjoint slices on either side of dst can all participate in a fused operation.
+	buf := Bitmap{1, 2, 4, 8, 16}
+	dst := buf[2:3]
+	dst.Or(buf[:1], buf[1:2], buf[3:4], buf[4:])
+	assert.Equal(t, Bitmap{1, 2, 31, 8, 16}, buf)
 }

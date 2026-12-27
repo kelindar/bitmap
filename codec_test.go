@@ -202,3 +202,26 @@ func TestCloneIntoLargerDestination(t *testing.T) {
 	clone.Set(400)
 	assert.False(t, clone.Contains(300))
 }
+
+func TestReadReuse(t *testing.T) {
+	for _, first := range []Bitmap{{1}, {}} {
+		var stream bytes.Buffer
+		second := Bitmap{2}
+		size, err := first.WriteTo(&stream)
+		assert.NoError(t, err)
+		_, err = second.WriteTo(&stream)
+		assert.NoError(t, err)
+
+		dst := Bitmap{9, 9}
+		n, err := dst.ReadFrom(&stream)
+		assert.NoError(t, err)
+		assert.Equal(t, size, n)
+		assert.Equal(t, first, dst)
+		dst.Grow(127)
+		assert.Zero(t, dst[1])
+
+		next, err := ReadFrom(&stream)
+		assert.NoError(t, err)
+		assert.Equal(t, second, next)
+	}
+}
