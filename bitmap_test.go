@@ -420,6 +420,19 @@ func TestCount(t *testing.T) {
 	assert.Equal(t, 9, b.CountTo(128))
 }
 
+func TestCountToFullRange(t *testing.T) {
+	var b Bitmap
+	b.Set(5)
+	b.Set(70)
+	b.Set(math.MaxUint32)
+
+	assert.Equal(t, 0, b.CountTo(5))
+	assert.Equal(t, 1, b.CountTo(6))
+	assert.Equal(t, 1, b.CountTo(64))
+	assert.Equal(t, 2, b.CountTo(100))
+	assert.Equal(t, 3, b.CountTo(math.MaxUint32))
+}
+
 func TestCountWithHardware(t *testing.T) {
 	defer detectSIMD()
 	var b Bitmap
