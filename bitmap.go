@@ -91,16 +91,25 @@ func (dst Bitmap) MaxZero() (uint32, bool) {
 	return 0, false
 }
 
-// CountTo counts set bits before until. math.MaxUint32 requests the full count.
+// CountTo counts the number of elements in the bitmap up until the specified index. If until
+// is math.MaxUint32, it will return the count. The count is non-inclusive of the index.
 func (dst Bitmap) CountTo(until uint32) int {
-	// A full bitmap has 2^32 bits, so compare word indexes rather than bit lengths.
-	word := int(until >> 6)
-	if until == math.MaxUint32 || word >= len(dst) {
+	// Figure out the index of the last block
+	blkUntil := int(until >> 6)
+	bitUntil := until % 64
+
+	// Compare blocks and not bits, a bitmap of the full range has 1<<32 bits which
+	// does not fit in uint32.
+	if until == math.MaxUint32 || blkUntil >= len(dst) {
 		return dst.Count()
 	}
-	sum := dst[:word].Count()
-	if bit := until % 64; bit > 0 {
-		sum += bits.OnesCount64(dst[word] << (64 - bit))
+
+	// Count the bits right before the last block
+	sum := dst[:blkUntil].Count()
+
+	// Count the bits at the end
+	if bitUntil > 0 {
+		sum += bits.OnesCount64(dst[blkUntil] << (64 - uint64(bitUntil)))
 	}
 	return sum
 }
