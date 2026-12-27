@@ -1,7 +1,18 @@
+// Copyright (c) Roman Atachiants and contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for details.
+
 //go:build noasm || !amd64
 
 package bitmap
 
-const hasBMI1 = false
+func partialSum[T number](frame *[64]T, src []T, word uint64) T {
+	return reduce(leftPack(frame, src, word), opSum)
+}
 
-var _sum64, _min64, _max64 func([]int64, uint64) int64
+func partialMin[T number](frame *[64]T, src []T, word uint64) T {
+	return reduce(leftPack(frame, src, word), opMin)
+}
+
+func partialMax[T number](frame *[64]T, src []T, word uint64) T {
+	return reduce(leftPack(frame, src, word), opMax)
+}

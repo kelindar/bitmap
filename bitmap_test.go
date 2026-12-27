@@ -877,3 +877,31 @@ func TestFourInputs(t *testing.T) {
 		assert.Equal(t, want, buf)
 	})
 }
+
+func TestBatchLengths(t *testing.T) {
+	t.Run("shared length", func(t *testing.T) {
+		first := Bitmap{1, 2}
+		assert.Equal(t, 2, uniformLen(first, []Bitmap{{3, 4}, {5, 6}}))
+		assert.Zero(t, uniformLen(first, []Bitmap{{3, 4}, {5}}))
+		assert.Zero(t, uniformLen(first, []Bitmap{nil, {5, 6}}))
+	})
+
+	t.Run("ragged sources", func(t *testing.T) {
+		dst := Bitmap{1, 2, 4}
+		var lengths []int
+		foldEach(&dst, func(a, b []uint64) {
+			lengths = append(lengths, len(b))
+			for i := 0; i < min(len(a), len(b)); i++ {
+				a[i] |= b[i]
+			}
+		}, Bitmap{8, 16}, []Bitmap{nil, {32}, {64, 128, 256, 512}})
+		assert.Equal(t, []int{2, 1, 4}, lengths)
+		assert.Equal(t, Bitmap{105, 146, 260}, dst)
+	})
+
+	t.Run("shortest extra operand", func(t *testing.T) {
+		dst := Bitmap{15, 15, 15}
+		dst.And(Bitmap{7, 7, 7}, Bitmap{6}, Bitmap{3, 3})
+		assert.Equal(t, Bitmap{2}, dst)
+	})
+}

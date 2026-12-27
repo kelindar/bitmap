@@ -227,3 +227,24 @@ func canFuse(dst Bitmap, src []*uint64) bool {
 	}
 	return true
 }
+
+func partialSum[T number](frame *[64]T, src []T, word uint64) T {
+	if v, ok := any(src).([]int64); ok && hasBMI1 {
+		return T(_sum64(v, word))
+	}
+	return reduce(leftPack(frame, src, word), opSum)
+}
+
+func partialMin[T number](frame *[64]T, src []T, word uint64) T {
+	if v, ok := any(src).([]int64); ok && hasBMI1 {
+		return T(_min64(v, word))
+	}
+	return reduce(leftPack(frame, src, word), opMin)
+}
+
+func partialMax[T number](frame *[64]T, src []T, word uint64) T {
+	if v, ok := any(src).([]int64); ok && hasBMI1 {
+		return T(_max64(v, word))
+	}
+	return reduce(leftPack(frame, src, word), opMax)
+}

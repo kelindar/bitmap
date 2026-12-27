@@ -6,6 +6,7 @@ package bitmap
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"math/rand"
 	"strings"
@@ -24,6 +25,20 @@ func BenchmarkCodec(b *testing.B) {
 	run(b, "read-from", func(index Bitmap) {
 		ReadFrom(tmp)
 	})
+}
+
+func TestReadHeader(t *testing.T) {
+	for size := 0; size < 4; size++ {
+		dst := Bitmap{42}
+		n, err := dst.ReadFrom(bytes.NewReader(make([]byte, size)))
+		want := io.ErrUnexpectedEOF
+		if size == 0 {
+			want = io.EOF
+		}
+		assert.ErrorIs(t, err, want)
+		assert.Equal(t, int64(size), n)
+		assert.Equal(t, Bitmap{42}, dst)
+	}
 }
 
 func TestSaveLoad(t *testing.T) {
