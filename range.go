@@ -3,172 +3,115 @@
 
 package bitmap
 
-import (
-	"github.com/kelindar/simd"
-)
+import "math/bits"
 
 const full = 0xffffffffffffffff
 
+// With at most four holes, processing contiguous groups beats individual bit scans.
+const denseBits = 60
+
 // Range iterates over all of the bits set to one in this bitmap.
 func (dst Bitmap) Range(fn func(x uint32)) {
-	for blkAt := 0; blkAt < len(dst); blkAt++ {
-		blk := (dst)[blkAt]
-		if blk == 0x0 {
-			continue // Skip the empty page
-		}
-
-		// Iterate in a 4-bit chunks so we can reduce the number of function calls and skip
-		// the bits for which we should not call our range function.
-		offset := uint32(blkAt << 6)
-		for ; blk > 0; blk = blk >> 4 {
-			switch blk & 0b1111 {
-			case 0b0001:
-				fn(offset + 0)
-			case 0b0010:
-				fn(offset + 1)
-			case 0b0011:
-				fn(offset + 0)
-				fn(offset + 1)
-			case 0b0100:
-				fn(offset + 2)
-			case 0b0101:
-				fn(offset + 0)
-				fn(offset + 2)
-			case 0b0110:
-				fn(offset + 1)
-				fn(offset + 2)
-			case 0b0111:
-				fn(offset + 0)
-				fn(offset + 1)
-				fn(offset + 2)
-			case 0b1000:
-				fn(offset + 3)
-			case 0b1001:
-				fn(offset + 0)
-				fn(offset + 3)
-			case 0b1010:
-				fn(offset + 1)
-				fn(offset + 3)
-			case 0b1011:
-				fn(offset + 0)
-				fn(offset + 1)
-				fn(offset + 3)
-			case 0b1100:
-				fn(offset + 2)
-				fn(offset + 3)
-			case 0b1101:
-				fn(offset + 0)
-				fn(offset + 2)
-				fn(offset + 3)
-			case 0b1110:
-				fn(offset + 1)
-				fn(offset + 2)
-				fn(offset + 3)
-			case 0b1111:
-				fn(offset + 0)
-				fn(offset + 1)
-				fn(offset + 2)
-				fn(offset + 3)
+	for i, word := range dst {
+		base := uint32(i << 6)
+		if word == full {
+			for j := uint32(0); j < 64; j += 8 {
+				x := base + j
+				fn(x)
+				fn(x + 1)
+				fn(x + 2)
+				fn(x + 3)
+				fn(x + 4)
+				fn(x + 5)
+				fn(x + 6)
+				fn(x + 7)
 			}
-			offset += 4
+			continue
+		}
+		for ; word != 0; word &= word - 1 {
+			fn(base + uint32(bits.TrailingZeros64(word)))
 		}
 	}
 }
 
-// Filter iterates over the bitmap elements and calls a predicate provided for each
-// containing element. If the predicate returns false, the bitmap at the element's
-// position is set to zero.
+// Filter visits set bits in ascending order and clears those rejected by f.
 func (dst *Bitmap) Filter(f func(x uint32) bool) {
-	// The predicate's answer as a bit. The compiler turns this into a plain
-	// move of the bool, without a branch.
-	fn := func(x uint32) byte {
+	keep := func(x uint32) uint64 {
 		if f(x) {
 			return 1
 		}
 		return 0
 	}
 
-	for blkAt := 0; blkAt < len(*dst); blkAt++ {
-		blk := (*dst)[blkAt]
-		if blk == 0x0 {
-			continue // Skip the empty page
-		}
-
-		offset := uint32(blkAt << 6)
+	for i := 0; i < len(*dst); i++ {
+		word := (*dst)[i]
+		base := uint32(i << 6)
 		var mask uint64
-		var i uint32
-
-		// Iterate in a 4-bit chunks so we can reduce the number of function calls and skip
-		// the bits for which we should not call our filter function.
-		for ; blk > 0; blk = blk >> 4 {
-			switch blk & 0b1111 {
-			case 0b0001:
-				mask |= uint64(fn(offset)) << i
-			case 0b0010:
-				mask |= uint64(fn(offset+1)<<1) << i
-			case 0b0011:
-				mask |= uint64(fn(offset)|(fn(offset+1)<<1)) << i
-			case 0b0100:
-				mask |= uint64(fn(offset+2)<<2) << i
-			case 0b0101:
-				mask |= uint64(fn(offset)|fn(offset+2)<<2) << i
-			case 0b0110:
-				mask |= uint64((fn(offset+1)<<1)|(fn(offset+2)<<2)) << i
-			case 0b0111:
-				mask |= uint64(fn(offset)|(fn(offset+1)<<1)|(fn(offset+2)<<2)) << i
-			case 0b1000:
-				mask |= uint64(fn(offset+3)<<3) << i
-			case 0b1001:
-				mask |= uint64(fn(offset)|(fn(offset+3)<<3)) << i
-			case 0b1010:
-				mask |= uint64((fn(offset+1)<<1)|(fn(offset+3)<<3)) << i
-			case 0b1011:
-				mask |= uint64(fn(offset)|(fn(offset+1)<<1)|(fn(offset+3)<<3)) << i
-			case 0b1100:
-				mask |= uint64((fn(offset+2)<<2)|(fn(offset+3)<<3)) << i
-			case 0b1101:
-				mask |= uint64(fn(offset)|(fn(offset+2)<<2)|(fn(offset+3)<<3)) << i
-			case 0b1110:
-				mask |= uint64((fn(offset+1)<<1)|(fn(offset+2)<<2)|(fn(offset+3)<<3)) << i
-			case 0b1111:
-				mask |= uint64(fn(offset)|(fn(offset+1)<<1)|(fn(offset+2)<<2)|(fn(offset+3)<<3)) << i
+		switch {
+		case word == 0:
+			continue
+		case bits.OnesCount64(word) >= denseBits:
+			// Combine four answers at a time where all four bits are set.
+			for j := uint32(0); j < 64; j += 4 {
+				x := base + j
+				if word>>j&15 != 15 {
+					for w := word >> j & 15; w != 0; w &= w - 1 {
+						mask |= keep(x+uint32(bits.TrailingZeros64(w))) * (w & -w) << j
+					}
+					continue
+				}
+				mask |= (keep(x) | keep(x+1)<<1 | keep(x+2)<<2 | keep(x+3)<<3) << j
 			}
-
-			i += 4
-			offset += 4
+		default:
+			for ; word != 0; word &= word - 1 {
+				mask |= keep(base+uint32(bits.TrailingZeros64(word))) * (word & -word)
+			}
 		}
-
-		// Apply the mask
-		(*dst)[blkAt] &= mask
+		(*dst)[i] &= mask
 	}
 }
 
+// fullPrefix skips groups of four full words. The reduction loop handles
+// any remaining words and flushes the entire run together.
+func fullPrefix(words Bitmap) int {
+	i := 0
+	for ; i+4 <= len(words); i += 4 {
+		if words[i]&words[i+1]&words[i+2]&words[i+3] != full {
+			break
+		}
+	}
+	return i
+}
+
 // Sum computes a horizontal sum of a slice, filtered by the provided bitmap
-func Sum[T simd.Number](src []T, filter Bitmap) (sum T) {
-	tail := minint(len(src)/64, len(filter)) << 6 // End of 64-byte blocks
+func Sum[T number](src []T, filter Bitmap) (sum T) {
+	tail := minint(len(src)/64, len(filter)) << 6 // End of complete words
 	last := minint(len(src), len(filter)*64)      // End of slice or mask
 
 	var frame [64]T
-	var i0, i1 int
-	for i1 = 0; i1 < tail; i1 += 64 {
-		switch filter[i1>>6] {
+	i0 := 0
+	words := filter[:tail>>6]
+	for i := fullPrefix(words); i < len(words); i++ {
+		word := words[i]
+		i1 := i << 6
+		switch word {
 		case full:
 			continue // Continue buffering
 		case 0:
 		default:
-			sum += simd.Sum(leftPack(&frame, src[i1:i1+64], filter[i1>>6]))
+			sum += partialSum(&frame, src[i1:i1+64], word)
 		}
 
 		// Flush the current buffer
-		if (i1 - i0) > 0 {
-			sum += simd.Sum(src[i0:i1])
+		if i1 > i0 {
+			sum += reduce(src[i0:i1], opSum)
 		}
 		i0 = i1 + 64
 	}
 
-	// Flush the accumulated buffer so far
-	if (i1 - i0) > 0 {
-		sum += simd.Sum(src[i0:i1])
+	// Flush the last run of full words.
+	if tail > i0 {
+		sum += reduce(src[i0:tail], opSum)
 	}
 
 	// Process the tail
@@ -181,27 +124,30 @@ func Sum[T simd.Number](src []T, filter Bitmap) (sum T) {
 }
 
 // Min finds the smallest value in a slice, filtered by the provided bitmap
-func Min[T simd.Number](src []T, filter Bitmap) (min T, hit bool) {
-	tail := minint(len(src)/64, len(filter)) << 6 // End of 64-byte blocks
+func Min[T number](src []T, filter Bitmap) (min T, hit bool) {
+	tail := minint(len(src)/64, len(filter)) << 6 // End of complete words
 	last := minint(len(src), len(filter)*64)      // End of slice or mask
 
 	var frame [64]T
-	var i0, i1 int
-	for i1 = 0; i1 < tail; i1 += 64 {
-		switch filter[i1>>6] {
+	i0 := 0
+	words := filter[:tail>>6]
+	for i := fullPrefix(words); i < len(words); i++ {
+		word := words[i]
+		i1 := i << 6
+		switch word {
 		case full:
 			continue // Continue buffering
 		case 0:
 		default:
-			if m := simd.Min(leftPack(&frame, src[i1:i1+64], filter[i1>>6])); m < min || !hit {
+			if m := partialMin(&frame, src[i1:i1+64], word); m < min || !hit {
 				hit = true
 				min = m
 			}
 		}
 
 		// Flush the current buffer
-		if (i1 - i0) > 0 {
-			if m := simd.Min(src[i0:i1]); m < min || !hit {
+		if i1 > i0 {
+			if m := reduce(src[i0:i1], opMin); m < min || !hit {
 				hit = true
 				min = m
 			}
@@ -209,9 +155,9 @@ func Min[T simd.Number](src []T, filter Bitmap) (min T, hit bool) {
 		i0 = i1 + 64
 	}
 
-	// Flush the accumulated buffer so far
-	if (i1 - i0) > 0 {
-		if m := simd.Min(src[i0:i1]); m < min || !hit {
+	// Flush the last run of full words.
+	if tail > i0 {
+		if m := reduce(src[i0:tail], opMin); m < min || !hit {
 			hit = true
 			min = m
 		}
@@ -228,27 +174,30 @@ func Min[T simd.Number](src []T, filter Bitmap) (min T, hit bool) {
 }
 
 // Max finds the largest value in a slice, filtered by the provided bitmap
-func Max[T simd.Number](src []T, filter Bitmap) (max T, hit bool) {
-	tail := minint(len(src)/64, len(filter)) << 6 // End of 64-byte blocks
+func Max[T number](src []T, filter Bitmap) (max T, hit bool) {
+	tail := minint(len(src)/64, len(filter)) << 6 // End of complete words
 	last := minint(len(src), len(filter)*64)      // End of slice or mask
 
 	var frame [64]T
-	var i0, i1 int
-	for i1 = 0; i1 < tail; i1 += 64 {
-		switch filter[i1>>6] {
+	i0 := 0
+	words := filter[:tail>>6]
+	for i := fullPrefix(words); i < len(words); i++ {
+		word := words[i]
+		i1 := i << 6
+		switch word {
 		case full:
 			continue // Continue buffering
 		case 0:
 		default:
-			if m := simd.Max(leftPack(&frame, src[i1:i1+64], filter[i1>>6])); m > max || !hit {
+			if m := partialMax(&frame, src[i1:i1+64], word); m > max || !hit {
 				hit = true
 				max = m
 			}
 		}
 
 		// Flush the current buffer
-		if (i1 - i0) > 0 {
-			if m := simd.Max(src[i0:i1]); m > max || !hit {
+		if i1 > i0 {
+			if m := reduce(src[i0:i1], opMax); m > max || !hit {
 				hit = true
 				max = m
 			}
@@ -256,9 +205,9 @@ func Max[T simd.Number](src []T, filter Bitmap) (max T, hit bool) {
 		i0 = i1 + 64
 	}
 
-	// Flush the accumulated buffer so far
-	if (i1 - i0) > 0 {
-		if m := simd.Max(src[i0:i1]); m > max || !hit {
+	// Flush the last run of full words.
+	if tail > i0 {
+		if m := reduce(src[i0:tail], opMax); m > max || !hit {
 			hit = true
 			max = m
 		}
@@ -274,78 +223,44 @@ func Max[T simd.Number](src []T, filter Bitmap) (max T, hit bool) {
 	return
 }
 
-// leftPack left-packs a src slice into a dst for a single block blk
-func leftPack[T any](dst *[64]T, src []T, blk uint64) []T {
-	offset := 0
-	cursor := 0
-	for ; blk > 0; blk = blk >> 4 {
-		switch blk & 0b1111 {
-		case 0b0001:
-			dst[cursor] = src[offset+0]
-			cursor += 1
-		case 0b0010:
-			dst[cursor] = src[offset+1]
-			cursor += 1
-		case 0b0011:
-			dst[cursor] = src[offset+0]
-			dst[cursor+1] = src[offset+1]
-			cursor += 2
-		case 0b0100:
-			dst[cursor] = src[offset+2]
-			cursor += 1
-		case 0b0101:
-			dst[cursor] = src[offset+0]
-			dst[cursor+1] = src[offset+2]
-			cursor += 2
-		case 0b0110:
-			dst[cursor] = src[offset+1]
-			dst[cursor+1] = src[offset+2]
-			cursor += 2
-		case 0b0111:
-			dst[cursor] = src[offset+0]
-			dst[cursor+1] = src[offset+1]
-			dst[cursor+2] = src[offset+2]
-			cursor += 3
-		case 0b1000:
-			dst[cursor] = src[offset+3]
-			cursor += 1
-		case 0b1001:
-			dst[cursor] = src[offset+0]
-			dst[cursor+1] = src[offset+3]
-			cursor += 2
-		case 0b1010:
-			dst[cursor] = src[offset+1]
-			dst[cursor+1] = src[offset+3]
-			cursor += 2
-		case 0b1011:
-			dst[cursor] = src[offset+0]
-			dst[cursor+1] = src[offset+1]
-			dst[cursor+2] = src[offset+3]
-			cursor += 3
-		case 0b1100:
-			dst[cursor] = src[offset+2]
-			dst[cursor+1] = src[offset+3]
-			cursor += 2
-		case 0b1101:
-			dst[cursor] = src[offset+0]
-			dst[cursor+1] = src[offset+2]
-			dst[cursor+2] = src[offset+3]
-			cursor += 3
-		case 0b1110:
-			dst[cursor] = src[offset+1]
-			dst[cursor+1] = src[offset+2]
-			dst[cursor+2] = src[offset+3]
-			cursor += 3
-		case 0b1111:
-			dst[cursor] = src[offset+0]
-			dst[cursor+1] = src[offset+1]
-			dst[cursor+2] = src[offset+2]
-			dst[cursor+3] = src[offset+3]
-			cursor += 4
+// leftPack gathers selected values in order for the SIMD reductions.
+func leftPack[T any](dst *[64]T, src []T, word uint64) []T {
+	n := 0
+	if bits.OnesCount64(word) >= denseBits {
+		// Copy contiguous spans between the few missing values.
+		start := 0
+		for holes := ^word; holes != 0; holes &= holes - 1 {
+			end := bits.TrailingZeros64(holes)
+			n += copy(dst[n:], src[start:end])
+			start = end + 1
 		}
-
-		offset += 4
+		n += copy(dst[n:], src[start:64])
+		return dst[:n]
 	}
+	for ; word != 0; word &= word - 1 {
+		dst[n] = src[bits.TrailingZeros64(word)]
+		n++
+	}
+	return dst[:n]
+}
 
-	return (*dst)[:cursor]
+func partialSum[T number](frame *[64]T, src []T, word uint64) T {
+	if v, ok := any(src).([]int64); ok && hasBMI1 {
+		return T(_sum64(v, word))
+	}
+	return reduce(leftPack(frame, src, word), opSum)
+}
+
+func partialMin[T number](frame *[64]T, src []T, word uint64) T {
+	if v, ok := any(src).([]int64); ok && hasBMI1 {
+		return T(_min64(v, word))
+	}
+	return reduce(leftPack(frame, src, word), opMin)
+}
+
+func partialMax[T number](frame *[64]T, src []T, word uint64) T {
+	if v, ok := any(src).([]int64); ok && hasBMI1 {
+		return T(_max64(v, word))
+	}
+	return reduce(leftPack(frame, src, word), opMax)
 }

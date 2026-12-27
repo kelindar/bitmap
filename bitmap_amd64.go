@@ -12,6 +12,7 @@ import (
 )
 
 var (
+	hasBMI1 = cpu.X86.HasBMI1
 	hasAvx2 = cpu.X86.HasAVX2
 
 	// The AVX-512 kernels are built for the F, DQ and VPOPCNTDQ subsets: the
