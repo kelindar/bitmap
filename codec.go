@@ -54,11 +54,17 @@ func (dst *Bitmap) WriteTo(w io.Writer) (int64, error) {
 	if err != nil {
 		return int64(n1), err
 	}
+	if n1 != len(header) {
+		return int64(n1), io.ErrShortWrite
+	}
 
 	// Write the buffer into the stream
 	n2, err := w.Write(buffer)
 	if err != nil {
 		return int64(n1 + n2), err
+	}
+	if n2 != len(buffer) {
+		return int64(n1 + n2), io.ErrShortWrite
 	}
 
 	return int64(n1 + n2), err
@@ -72,17 +78,29 @@ func (dst *Bitmap) ReadFrom(r io.Reader) (int64, error) {
 		return int64(n), err
 	}
 
-	// Limit the read to this record and clear any words that Grow could expose.
-	if size := int(binary.BigEndian.Uint32(header[:]) / 8); size > len(*dst) {
-		*dst = make(Bitmap, size)
-	} else {
-		dst.shrink(size)
+	byteSize := binary.BigEndian.Uint32(header[:])
+	if byteSize%8 != 0 {
+		return 4, fmt.Errorf("bitmap: encoded size %d is not a multiple of 8", byteSize)
+	}
+	wordCount := int(byteSize / 8)
+
+	// Read into a temporary buffer so a truncated record does not partially
+	// overwrite the destination bitmap.
+	buffer := make([]byte, byteSize)
+	n, err := io.ReadFull(r, buffer)
+	if err != nil {
+		if err == io.EOF && byteSize > 0 {
+			err = io.ErrUnexpectedEOF
+		}
+		return int64(n + 4), err
 	}
 
-	// Read into the buffer
-	buffer := dst.ToBytes()
-	n, err := io.ReadFull(r, buffer)
-	return int64(n + 4), err
+	decoded := make(Bitmap, wordCount)
+	for i := range decoded {
+		decoded[i] = binary.LittleEndian.Uint64(buffer[i*8:])
+	}
+	*dst = decoded
+	return int64(n + 4), nil
 }
 
 // Clone clones the bitmap. If a destination bitmap is provided, the bitmap will be

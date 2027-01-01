@@ -127,7 +127,9 @@ func (dst *Bitmap) grow(blkAt int) {
 
 	// If there's space, resize the slice without copying.
 	if cap(*dst) > blkAt {
+		oldLen := len(*dst)
 		*dst = (*dst)[:blkAt+1]
+		clear((*dst)[oldLen:])
 		return
 	}
 
@@ -171,12 +173,18 @@ func maxlen(a, b Bitmap, extra []Bitmap) int {
 
 // maxint returns a maximum of two integers without branches.
 func maxint(v1, v2 int) int {
-	return v1 - ((v1 - v2) & ((v1 - v2) >> 31))
+	if v1 > v2 {
+		return v1
+	}
+	return v2
 }
 
 // minint returns a minimum of two integers without branches.
 func minint(v1, v2 int) int {
-	return v2 + ((v1 - v2) & ((v1 - v2) >> 31))
+	if v1 < v2 {
+		return v1
+	}
+	return v2
 }
 
 // resize calculates the new required capacity and a new index
