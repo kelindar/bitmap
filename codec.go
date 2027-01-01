@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"unsafe"
 )
@@ -112,6 +111,7 @@ func (dst *Bitmap) Clear() {
 // MarshalJSON returns encoded string representation for the bitmap
 func (dst Bitmap) MarshalJSON() ([]byte, error) {
 	var sb strings.Builder
+	sb.Grow(16 * len(dst))
 	for i := len(dst) - 1; i >= 0; i-- {
 		// convert each uint64 into 16 * 4-bit hexadecimal character
 		writeHexdecimal(&sb, dst[i], true)
@@ -120,24 +120,19 @@ func (dst Bitmap) MarshalJSON() ([]byte, error) {
 	return json.Marshal(sb.String())
 }
 
-// writeHexdecimal write the hexdecimal representation for given value in buffer
+// writeHexdecimal writes an uppercase word, optionally padded to 16 digits.
 func writeHexdecimal(sb *strings.Builder, value uint64, pad bool) {
-	maxLen := 16 // 64 bits / 4
-
-	hexadecimal := strings.ToUpper(strconv.FormatUint(value, 16))
-	hexaLen := len(hexadecimal)
-
-	if !pad || hexaLen == maxLen {
-		sb.WriteString(hexadecimal)
-		return
+	const digits = "0123456789ABCDEF"
+	var word [16]byte
+	for i := len(word) - 1; i >= 0; i-- {
+		word[i] = digits[value&15]
+		value >>= 4
+		if !pad && value == 0 {
+			sb.Write(word[i:])
+			return
+		}
 	}
-
-	// Add padding
-	for i := hexaLen; i < maxLen; i++ {
-		sb.WriteString("0")
-	}
-
-	sb.WriteString(hexadecimal)
+	sb.Write(word[:])
 }
 
 // UnmarshalJSON decodes the received bytes and loads it to bitmap object

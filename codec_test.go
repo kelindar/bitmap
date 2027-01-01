@@ -6,6 +6,7 @@ package bitmap
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"math/rand"
@@ -89,6 +90,39 @@ func TestToBytesNil(t *testing.T) {
 	var m Bitmap
 	out := m.ToBytes()
 	assert.Nil(t, out)
+}
+
+func TestMarshalJSONWords(t *testing.T) {
+	for _, tc := range []struct {
+		bits Bitmap
+		want string
+	}{
+		{nil, "\"\""},
+		{Bitmap{0}, "\"0000000000000000\""},
+		{Bitmap{0xabcdef, 0, 0x123456789abcdef0}, "\"123456789ABCDEF000000000000000000000000000ABCDEF\""},
+	} {
+		data, err := tc.bits.MarshalJSON()
+		assert.NoError(t, err)
+		assert.Equal(t, tc.want, string(data))
+	}
+}
+
+func BenchmarkMarshalJSONWords(b *testing.B) {
+	for _, size := range []int{1, 64, 4096} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			bits := make(Bitmap, size)
+			for i := range bits {
+				bits[i] = 0xfedcba9876543210 ^ uint64(i)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, err := bits.MarshalJSON(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 func TestJSON(t *testing.T) {
