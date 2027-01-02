@@ -87,20 +87,51 @@ uint64_t _reduceu64(uint64_t *src, uint64_t n, int64_t op) {
         for (; i < n; i++) sum += src[i]; \
         return sum; \
     }
+
+// VMINPS and VMAXPS return their second operand when either one is NaN. Keep the
+// running result second, so a NaN never replaces it. Fast math is free to swap
+// the operands and to drop the NaN checks, so this needs -fno-finite-math-only.
+#define FLOAT_BEST(T, lanes, OP, VEC, START) \
+    { \
+        typedef T vec __attribute__((vector_size(32), aligned(1), may_alias)); \
+        typedef int64_t wide __attribute__((vector_size(32))); \
+        T best = START; \
+        vec a = best - (vec){}, b = a, c = a, d = a; \
+        uint64_t i = 0; \
+        for (; i + 4 * lanes <= n; i += 4 * lanes) { \
+            const vec *v = (const vec *)(src + i); \
+            a = VEC(v[0], a); b = VEC(v[1], b); c = VEC(v[2], c); d = VEC(v[3], d); \
+        } \
+        a = VEC(VEC(a, b), VEC(c, d)); \
+        a = VEC(a, (vec)__builtin_shufflevector((wide)a, (wide)a, 2, 3, 0, 1)); \
+        a = VEC(a, (vec)__builtin_shufflevector((wide)a, (wide)a, 1, 0, 3, 2)); \
+        for (int j = 0; j < lanes / 4; j++) if (a[j] OP best) best = a[j]; \
+        for (; i < n; i++) if (src[i] OP best) best = src[i]; \
+        if (best == START && src[0] != src[0]) { /* maybe nothing but NaN */ \
+            int number = 0; \
+            for (i = 0; i < n; i++) number |= src[i] == src[i]; \
+            if (!number) best = src[0]; \
+        } \
+        return best; \
+    }
+#define FLOAT_MINMAX(T, lanes, MIN, MAX) \
+    if (op == 1) FLOAT_BEST(T, lanes, <, MIN, __builtin_inf()) \
+    FLOAT_BEST(T, lanes, >, MAX, -__builtin_inf())
 #else
 #define FLOAT_SUM(T, lanes)
+#define FLOAT_MINMAX(T, lanes, MIN, MAX) REDUCE(T, T)
 #endif
 
 // gocc: _reducef32(src []float32, op int) float32
 // gocc-omit-cap: src
 float _reducef32(float *src, uint64_t n, int64_t op) {
     FLOAT_SUM(float, 8)
-    REDUCE(float, float);
+    FLOAT_MINMAX(float, 8, __builtin_ia32_minps256, __builtin_ia32_maxps256);
 }
 
 // gocc: _reducef64(src []float64, op int) float64
 // gocc-omit-cap: src
 double _reducef64(double *src, uint64_t n, int64_t op) {
     FLOAT_SUM(double, 4)
-    REDUCE(double, double);
+    FLOAT_MINMAX(double, 4, __builtin_ia32_minpd256, __builtin_ia32_maxpd256);
 }

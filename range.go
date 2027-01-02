@@ -123,7 +123,8 @@ func Sum[T number](src []T, filter Bitmap) (sum T) {
 	return sum
 }
 
-// Min finds the smallest value in a slice, filtered by the provided bitmap
+// Min finds the smallest value in a slice, filtered by the provided bitmap. NaN is
+// returned only if all of the selected values are NaN, otherwise it is skipped.
 func Min[T number](src []T, filter Bitmap) (min T, hit bool) {
 	tail := minint(len(src)/64, len(filter)) << 6 // End of complete words
 	last := minint(len(src), len(filter)*64)      // End of slice or mask
@@ -139,7 +140,7 @@ func Min[T number](src []T, filter Bitmap) (min T, hit bool) {
 			continue // Continue buffering
 		case 0:
 		default:
-			if m := partialMin(&frame, src[i1:i1+64], word); m < min || !hit {
+			if m := partialMin(&frame, src[i1:i1+64], word); m < min || !hit || min != min {
 				hit = true
 				min = m
 			}
@@ -147,7 +148,7 @@ func Min[T number](src []T, filter Bitmap) (min T, hit bool) {
 
 		// Flush the current buffer
 		if i1 > i0 {
-			if m := reduce(src[i0:i1], opMin); m < min || !hit {
+			if m := reduce(src[i0:i1], opMin); m < min || !hit || min != min {
 				hit = true
 				min = m
 			}
@@ -157,7 +158,7 @@ func Min[T number](src []T, filter Bitmap) (min T, hit bool) {
 
 	// Flush the last run of full words.
 	if tail > i0 {
-		if m := reduce(src[i0:tail], opMin); m < min || !hit {
+		if m := reduce(src[i0:tail], opMin); m < min || !hit || min != min {
 			hit = true
 			min = m
 		}
@@ -165,7 +166,7 @@ func Min[T number](src []T, filter Bitmap) (min T, hit bool) {
 
 	// Process the tail
 	for i := tail; i < last; i++ {
-		if filter.Contains(uint32(i)) && (src[i] < min || !hit) {
+		if filter.Contains(uint32(i)) && (src[i] < min || !hit || min != min) {
 			hit = true
 			min = src[i]
 		}
@@ -173,7 +174,8 @@ func Min[T number](src []T, filter Bitmap) (min T, hit bool) {
 	return
 }
 
-// Max finds the largest value in a slice, filtered by the provided bitmap
+// Max finds the largest value in a slice, filtered by the provided bitmap. NaN is
+// returned only if all of the selected values are NaN, otherwise it is skipped.
 func Max[T number](src []T, filter Bitmap) (max T, hit bool) {
 	tail := minint(len(src)/64, len(filter)) << 6 // End of complete words
 	last := minint(len(src), len(filter)*64)      // End of slice or mask
@@ -189,7 +191,7 @@ func Max[T number](src []T, filter Bitmap) (max T, hit bool) {
 			continue // Continue buffering
 		case 0:
 		default:
-			if m := partialMax(&frame, src[i1:i1+64], word); m > max || !hit {
+			if m := partialMax(&frame, src[i1:i1+64], word); m > max || !hit || max != max {
 				hit = true
 				max = m
 			}
@@ -197,7 +199,7 @@ func Max[T number](src []T, filter Bitmap) (max T, hit bool) {
 
 		// Flush the current buffer
 		if i1 > i0 {
-			if m := reduce(src[i0:i1], opMax); m > max || !hit {
+			if m := reduce(src[i0:i1], opMax); m > max || !hit || max != max {
 				hit = true
 				max = m
 			}
@@ -207,7 +209,7 @@ func Max[T number](src []T, filter Bitmap) (max T, hit bool) {
 
 	// Flush the last run of full words.
 	if tail > i0 {
-		if m := reduce(src[i0:tail], opMax); m > max || !hit {
+		if m := reduce(src[i0:tail], opMax); m > max || !hit || max != max {
 			hit = true
 			max = m
 		}
@@ -215,7 +217,7 @@ func Max[T number](src []T, filter Bitmap) (max T, hit bool) {
 
 	// Process the tail
 	for i := tail; i < last; i++ {
-		if filter.Contains(uint32(i)) && (src[i] > max || !hit) {
+		if filter.Contains(uint32(i)) && (src[i] > max || !hit || max != max) {
 			hit = true
 			max = src[i]
 		}

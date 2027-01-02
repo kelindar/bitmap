@@ -1,6 +1,7 @@
 package bitmap
 
 import (
+	"math"
 	"math/rand/v2"
 	"testing"
 
@@ -107,4 +108,85 @@ func TestSumOrder(t *testing.T) {
 	var b [64]float64
 	b[0], b[4], b[8], b[12] = 1e30, 1, -1e30, 1
 	assert.Equal(t, float64(1), Sum(b[:], Bitmap{full}))
+}
+
+func TestReduceNaN(t *testing.T) {
+	t.Run("float32", checkNaN[float32])
+	t.Run("float64", checkNaN[float64])
+	type amount float64
+	t.Run("named", checkNaN[amount])
+}
+
+// A single NaN must not hide the numbers around it, wherever the two land.
+func checkNaN[T ~float32 | ~float64](t *testing.T) {
+	nan := T(math.NaN())
+	dense, sparse := make(Bitmap, 3), make(Bitmap, 3)
+	dense.Ones()
+	for i := range sparse {
+		sparse[i] = 0xaaaaaaaaaaaaaaaa
+	}
+
+	src := make([]T, 150) // Two complete words and a tail
+	for _, index := range []Bitmap{dense, {full, sparse[0], full}, sparse} {
+		for at := 1; at < len(src); at += 2 {
+			for hole := 1; hole < len(src); hole += 2 {
+				if at == hole {
+					continue
+				}
+				for i := range src {
+					src[i] = 5
+				}
+				src[hole] = nan
+
+				src[at] = 1
+				lo, hit := Min(src, index)
+				if !hit || lo != 1 {
+					t.Fatalf("Min is %v with 1 at %d and NaN at %d", lo, at, hole)
+				}
+
+				src[at] = 9
+				hi, hit := Max(src, index)
+				if !hit || hi != 9 {
+					t.Fatalf("Max is %v with 9 at %d and NaN at %d", hi, at, hole)
+				}
+			}
+		}
+	}
+
+	// The first word holds only NaN. The numbers after it come from a partial word,
+	// a run of full words that is cut short, a run up to the end, or the tail.
+	long := make([]T, 200)
+	for i := range long {
+		long[i] = 5
+		if i < 64 {
+			long[i] = nan
+		}
+	}
+	for _, index := range []Bitmap{{2, 2}, {2, full, 0}, {2, full}, {2, 0, 0, 2}} {
+		lo, _ := Min(long, index)
+		assert.Equal(t, T(5), lo)
+		hi, _ := Max(long, index)
+		assert.Equal(t, T(5), hi)
+	}
+
+	// Only NaN, and then a lone infinity among them.
+	for _, n := range []int{1, 64, 150} {
+		src := src[:n]
+		for i := range src {
+			src[i] = nan
+		}
+		lo, hit := Min(src, dense)
+		assert.True(t, hit)
+		assert.True(t, lo != lo)
+		hi, hit := Max(src, dense)
+		assert.True(t, hit)
+		assert.True(t, hi != hi)
+
+		src[n/2] = T(math.Inf(1))
+		lo, _ = Min(src, dense)
+		assert.Equal(t, T(math.Inf(1)), lo)
+		src[n/2] = T(math.Inf(-1))
+		hi, _ = Max(src, dense)
+		assert.Equal(t, T(math.Inf(-1)), hi)
+	}
 }
