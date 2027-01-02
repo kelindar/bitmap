@@ -113,7 +113,7 @@ func (dst *Bitmap) Or(other Bitmap, extra ...Bitmap) {
 		return
 	}
 
-	dst.grow(max - 1)
+	dst.growFor(max, other, extra)
 	switch {
 	case hasAvx512:
 		switch len(extra) {
@@ -156,7 +156,7 @@ func (dst *Bitmap) Xor(other Bitmap, extra ...Bitmap) {
 		return
 	}
 
-	dst.grow(max - 1)
+	dst.growFor(max, other, extra)
 	switch {
 	case hasAvx512:
 		switch len(extra) {

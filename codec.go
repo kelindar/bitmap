@@ -43,61 +43,85 @@ func ReadFrom(r io.Reader) (Bitmap, error) {
 	return output, err
 }
 
-// WriteTo writes the bitmap to a specified writer.
+// A uint32 index can address at most 2^32 bits.
+const maxBitmapBytes = 1 << 29
+
+// WriteTo writes a big-endian byte count followed by native-endian words,
+// matching ToBytes. The payload must fit the uint32 bit index range.
 func (dst *Bitmap) WriteTo(w io.Writer) (int64, error) {
+	if len(*dst) > maxBitmapBytes/8 {
+		return 0, fmt.Errorf("bitmap: %d words exceed the uint32 index range", len(*dst))
+	}
 	buffer := dst.ToBytes()
 
 	// Write the header into the stream
 	var header [4]byte
-	binary.BigEndian.PutUint32(header[:4], uint32(len(buffer)))
-	n1, err := w.Write(header[:4])
+	binary.BigEndian.PutUint32(header[:], uint32(len(buffer)))
+	n1, err := w.Write(header[:])
 	if err != nil {
 		return int64(n1), err
+	}
+	if n1 != len(header) {
+		return int64(n1), io.ErrShortWrite
+	}
+	if len(buffer) == 0 {
+		return int64(n1), nil
 	}
 
 	// Write the buffer into the stream
 	n2, err := w.Write(buffer)
-	if err != nil {
-		return int64(n1 + n2), err
+	if err == nil && n2 != len(buffer) {
+		err = io.ErrShortWrite
 	}
 
 	return int64(n1 + n2), err
 }
 
 // ReadFrom reads one bitmap written by WriteTo and returns the bytes read,
-// including the four-byte length header.
+// including the four-byte length header. Errors leave dst unchanged.
 func (dst *Bitmap) ReadFrom(r io.Reader) (int64, error) {
 	var header [4]byte
 	if n, err := io.ReadFull(r, header[:]); err != nil {
 		return int64(n), err
 	}
 
-	// Limit the read to this record and clear any words that Grow could expose.
-	if size := int(binary.BigEndian.Uint32(header[:]) / 8); size > len(*dst) {
-		*dst = make(Bitmap, size)
-	} else {
-		dst.shrink(size)
+	byteSize := binary.BigEndian.Uint32(header[:])
+	if byteSize%8 != 0 {
+		return 4, fmt.Errorf("bitmap: encoded size %d is not a multiple of 8", byteSize)
+	}
+	if byteSize > maxBitmapBytes {
+		return 4, fmt.Errorf("bitmap: encoded size %d exceeds the uint32 index range", byteSize)
 	}
 
-	// Read into the buffer
-	buffer := dst.ToBytes()
-	n, err := io.ReadFull(r, buffer)
-	return int64(n + 4), err
+	// Read directly into the new words, publishing them only after a full record.
+	decoded := make(Bitmap, byteSize/8)
+	n, err := io.ReadFull(r, decoded.ToBytes())
+	if err != nil {
+		if err == io.EOF && byteSize > 0 {
+			err = io.ErrUnexpectedEOF
+		}
+		return int64(n + 4), err
+	}
+
+	*dst = decoded
+	return int64(n + 4), nil
 }
 
 // Clone clones the bitmap. If a destination bitmap is provided, the bitmap will be
 // cloned inside, otherwise a new Bitmap will be allocated and returned
 func (dst Bitmap) Clone(into *Bitmap) Bitmap {
 	if into == nil {
-		newm := make(Bitmap, len(dst))
-		into = &newm
+		out := make(Bitmap, len(dst))
+		copy(out, dst)
+		return out
 	}
 
-	max := maxlen(*into, dst, nil)
-	into.grow(max - 1)
-
-	copy(*into, dst)
-	into.shrink(len(dst)) // reused destinations may hold bits past the source's length
+	// append handles overlapping slices without clearing the source first.
+	old := *into
+	*into = append(old[:0], dst...)
+	if len(old) > len(dst) {
+		clear(old[len(dst):])
+	}
 	return *into
 }
 

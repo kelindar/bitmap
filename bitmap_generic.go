@@ -28,14 +28,14 @@ func (dst *Bitmap) AndNot(other Bitmap, extra ...Bitmap) {
 // Or computes the union between two bitmaps and stores the result in the current bitmap
 func (dst *Bitmap) Or(other Bitmap, extra ...Bitmap) {
 	max := maxlen(*dst, other, extra)
-	dst.grow(max - 1)
+	dst.growFor(max, other, extra)
 	or(*dst, other, extra)
 }
 
 // Xor computes the symmetric difference between two bitmaps and stores the result in the current bitmap
 func (dst *Bitmap) Xor(other Bitmap, extra ...Bitmap) {
 	max := maxlen(*dst, other, extra)
-	dst.grow(max - 1)
+	dst.growFor(max, other, extra)
 	xor(*dst, other, extra)
 }
 

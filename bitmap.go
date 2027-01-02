@@ -6,6 +6,7 @@ package bitmap
 import (
 	"math"
 	"math/bits"
+	"unsafe"
 )
 
 // Bitmap represents a scalar-backed bitmap index
@@ -127,13 +128,40 @@ func (dst *Bitmap) grow(blkAt int) {
 
 	// If there's space, resize the slice without copying.
 	if cap(*dst) > blkAt {
+		oldLen := len(*dst)
 		*dst = (*dst)[:blkAt+1]
+		clear((*dst)[oldLen:])
 		return
 	}
 
 	old := *dst
 	*dst = make(Bitmap, blkAt+1, resize(cap(old), blkAt+1))
 	copy(*dst, old)
+}
+
+// growFor expands an Or or Xor destination without clearing an input that
+// shares its spare capacity. Disjoint operands keep the usual in-place path.
+func (dst *Bitmap) growFor(n int, other Bitmap, extra []Bitmap) {
+	if n <= len(*dst) {
+		return
+	}
+	if n <= cap(*dst) {
+		tail := (*dst)[len(*dst):n]
+		overlaps := func(src Bitmap) bool {
+			return len(src) > 0 &&
+				uintptr(unsafe.Pointer(&src[0])) <= uintptr(unsafe.Pointer(&tail[len(tail)-1])) &&
+				uintptr(unsafe.Pointer(&tail[0])) <= uintptr(unsafe.Pointer(&src[len(src)-1]))
+		}
+		shared := overlaps(other)
+		for _, src := range extra {
+			shared = shared || overlaps(src)
+		}
+		if shared {
+			// Force grow to allocate before it writes any new words.
+			*dst = (*dst)[:len(*dst):len(*dst)]
+		}
+	}
+	dst.grow(n - 1)
 }
 
 // shrink shrinks the size of the bitmap and resets to zero
@@ -171,12 +199,18 @@ func maxlen(a, b Bitmap, extra []Bitmap) int {
 
 // maxint returns a maximum of two integers without branches.
 func maxint(v1, v2 int) int {
-	return v1 - ((v1 - v2) & ((v1 - v2) >> 31))
+	if v1 > v2 {
+		return v1
+	}
+	return v2
 }
 
 // minint returns a minimum of two integers without branches.
 func minint(v1, v2 int) int {
-	return v2 + ((v1 - v2) & ((v1 - v2) >> 31))
+	if v1 < v2 {
+		return v1
+	}
+	return v2
 }
 
 // resize calculates the new required capacity and a new index
