@@ -16,7 +16,15 @@ const (
 )
 
 // reduceGo handles nonempty slices on unsupported CPUs and user-defined types.
+// Min and max skip NaN, they return it only when there is no number at all.
 func reduceGo[T number](src []T, op int) T {
+	if op != opSum {
+		// Start from a number, no value compares as smaller or larger than NaN.
+		for len(src) > 1 && src[0] != src[0] {
+			src = src[1:]
+		}
+	}
+
 	var out T
 	switch op {
 	case opSum:

@@ -12,7 +12,7 @@ fi
 GOCC="go run github.com/kelindar/gocc/cmd/gocc@v0.4.0"
 
 $GOCC -o ../ --package bitmap simd.c --arch avx2   -O3 -s _avx2
-$GOCC -o ../ --package bitmap reduce.c --arch avx2 -O3 -s _avx2
+$GOCC -o ../ --package bitmap reduce.c --arch avx2 -O3 --compiler-option=-fno-finite-math-only -s _avx2
 $GOCC -o ../ --package bitmap masked.c --arch amd64 -O3 -mbmi -s _amd64
 $GOCC -o ../ --package bitmap batch.c --arch avx2  -O3 -s _avx2
 
