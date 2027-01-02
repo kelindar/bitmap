@@ -70,7 +70,7 @@ func (dst *Bitmap) Or(other Bitmap, extra ...Bitmap) {
 	if max == 0 || (len(other) == 0 && len(extra) == 0) {
 		return
 	}
-	dst.grow(max - 1)
+	dst.growFor(max, other, extra)
 
 	switch {
 	case hasNEON:
@@ -97,7 +97,7 @@ func (dst *Bitmap) Xor(other Bitmap, extra ...Bitmap) {
 	if max == 0 || (len(other) == 0 && len(extra) == 0) {
 		return
 	}
-	dst.grow(max - 1)
+	dst.growFor(max, other, extra)
 
 	switch {
 	case hasNEON:

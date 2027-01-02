@@ -83,10 +83,18 @@ func fullPrefix(words Bitmap) int {
 	return i
 }
 
+// aggregateBounds returns the end of complete words and the end of the
+// selected slice. Compare word counts first so full uint32 masks fit on 32-bit hosts.
+func aggregateBounds(size, words int) (tail, last int) {
+	if words <= size/64 {
+		size = words * 64
+	}
+	return size &^ 63, size
+}
+
 // Sum computes a horizontal sum of a slice, filtered by the provided bitmap
 func Sum[T number](src []T, filter Bitmap) (sum T) {
-	tail := minint(len(src)/64, len(filter)) << 6 // End of complete words
-	last := minint(len(src), len(filter)*64)      // End of slice or mask
+	tail, last := aggregateBounds(len(src), len(filter))
 
 	var frame [64]T
 	i0 := 0
@@ -125,8 +133,7 @@ func Sum[T number](src []T, filter Bitmap) (sum T) {
 
 // Min finds the smallest value in a slice, filtered by the provided bitmap
 func Min[T number](src []T, filter Bitmap) (min T, hit bool) {
-	tail := minint(len(src)/64, len(filter)) << 6 // End of complete words
-	last := minint(len(src), len(filter)*64)      // End of slice or mask
+	tail, last := aggregateBounds(len(src), len(filter))
 
 	var frame [64]T
 	i0 := 0
@@ -175,8 +182,7 @@ func Min[T number](src []T, filter Bitmap) (min T, hit bool) {
 
 // Max finds the largest value in a slice, filtered by the provided bitmap
 func Max[T number](src []T, filter Bitmap) (max T, hit bool) {
-	tail := minint(len(src)/64, len(filter)) << 6 // End of complete words
-	last := minint(len(src), len(filter)*64)      // End of slice or mask
+	tail, last := aggregateBounds(len(src), len(filter))
 
 	var frame [64]T
 	i0 := 0
